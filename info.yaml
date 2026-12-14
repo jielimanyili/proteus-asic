@@ -1,0 +1,55 @@
+# Tiny Tapeout project information
+project:
+  title:        "Proteus: general-purpose protocol emulator ASIC"
+  author:       "VeriLoop"
+  discord:      ""
+  description:  "Firmware-reprogrammable protocol emulator (UART/SPI/I2C): 8 PIO-style state machines, 32-bit ISA, loaded via a byte-serial host interface."
+  language:     "Verilog"
+  clock_hz:     60000000
+
+  # How many tiles your design occupies?
+  tiles: "8x4"
+
+  # Your top module name must start with "tt_um_".
+  top_module:  "tt_um_proteus"
+
+  # List your project's source files here. Must be in ./src, one per line.
+  source_files:
+    - "project.v"
+    - "protocol_emu.v"
+    - "sram_bb.v"
+
+# The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
+pinout:
+  # Inputs
+  ui[0]: "HI_DATA[0]"
+  ui[1]: "HI_DATA[1]"
+  ui[2]: "HI_DATA[2]"
+  ui[3]: "HI_DATA[3]"
+  ui[4]: "HI_DATA[4]"
+  ui[5]: "HI_DATA[5]"
+  ui[6]: "HI_DATA[6]"
+  ui[7]: "HI_DATA[7]"
+
+  # Outputs
+  uo[0]: "OUT0 (UART TX / SPI SCK / I2C SCL)"
+  uo[1]: "OUT1 (SPI MOSI / I2C SDA)"
+  uo[2]: "OUT2"
+  uo[3]: "OUT3"
+  uo[4]: "OUT4"
+  uo[5]: "OUT5"
+  uo[6]: "OUT6"
+  uo[7]: "OUT7"
+
+  # Bidirectional pins
+  uio[0]: "HI_CLK"
+  uio[1]: "HI_CS_n"
+  uio[2]: ""
+  uio[3]: ""
+  uio[4]: ""
+  uio[5]: ""
+  uio[6]: ""
+  uio[7]: ""
+
+# Do not change!
+yaml_version: 6

@@ -1,0 +1,130 @@
+# Proteus: A Firmware-Reprogrammable Protocol Emulator ASIC
+
+## 1. Overview
+
+Proteus is a **general-purpose protocol emulator ASIC**: a chip programmable *after
+fabrication* to read pins, write pins, count cycles, and hit timing precisely enough to
+implement real protocols (UART, SPI, I2C) in firmware rather than fixed logic.
+
+Core facts:
+
+| | |
+|---|---|
+| State machines | 8 (SM0–SM7), PIO-style |
+| Instruction set | 21 opcodes, fixed 32-bit, 6-bit opcode at [31:26] |
+| Registers / SM | X, Y, ISR, OSR, STATUS, scratch, PC, delay counter, 8-deep stack |
+| FIFOs | 32 (4 per SM: 2 TX + 2 RX), 8×32-bit each |
+| Interconnect | 32-bit cross-SM bus (XSM) + 4 global IRQ flags |
+| Host interface | byte-serial, 8-bit parallel frames (§5.1), loads firmware + sets GO |
+| Pins | 8 in / 8 out / 8 bidirectional (24 total) |
+
+The chip is **not** a CPU. It is a fixed RTL datapath that is *reprogrammed* by loading
+a program into per-SM instruction memory through the host interface, then asserting a
+`GO` bit. Any protocol that fits the timing and I/O envelope can be implemented in
+firmware after tape-out.
+
+## 2. Architecture
+
+### 2.1 Instruction set
+
+32-bit fixed-length instructions. Normative encoding (§9):
+
+```
+[31:26] opcode (6)   [25] side_en   [24:23] side_val   [22] flag
+[21:19] dest (3)     [18:16] src_a   [15:13] src_b
+[12:8]  imm5         [7:0]  imm8
+```
+
+Register codes: `0=PINS, 1=X, 2=Y, 3=NULL, 4=STATUS, 5=ISR, 6=OSR, 7=XSM`.
+
+Opcode map: `JMP`(0x00) `WAIT`(0x01) `IN`(0x02) `OUT`(0x03) `PUSH`(0x04) `PULL`(0x05)
+`MOV`(0x06) `IRQ`(0x07) `SET`(0x08) `ADD`(0x09) `SUB`(0x0A) `XOR`(0x0B) `AND`(0x0C)
+`OR`(0x0D) `SHL/SHR`(0x0E) `CPY`(0x0F) `NOP`(0x10) `CALL`(0x11) `RET`(0x12)
+`XSM_SEND`(0x13) `XSM_RECV`(0x14); 0x15–0x3F reserved (decode as NOP).
+
+`SET PINS, imm8` maps `imm8` to the 8 output pins `[15:8]` and drives their output
+enables — the primitive that makes firmware-driven pin waveforms concise.
+
+### 2.2 Micro-architecture
+
+Each SM is a 4-state sequencer (`FETCH → EXEC → DELAY → WAIT`), fetching from its own
+64×32-bit instruction memory. `EXEC` may stall into `DELAY` (a 5-bit post-instruction
+delay, 0–31 cycles) or `WAIT` (blocking pin/IRQ/FIFO conditions). Pins are driven through
+a per-pin ownership register (4-bit: 0 = unowned/high-Z, 1–8 = owned by SM `n`), so only
+the owning SM may drive a pin. All state is reset by `rst_n` (asynchronous assert,
+synchronous deassert), satisfying "flops do not start at 0".
+
+### 2.3 Host interface
+
+Byte-serial control port. Pins (§5.1): `HI_DATA[7:0]=in_pins[7:0]`, `HI_CLK=io[0]`,
+`HI_CS_n=io[1]` (active low). One byte is transferred per `HI_CLK` rising edge while
+`HI_CS_n` is low. Frame:
+
+```
+[0xA5][cmd][len][payload...][checksum]
+```
+
+Commands: `0x01` write instruction memory (`sm pc w[7:0] w[15:8] w[23:16] w[31:24]`);
+`0x03` write pin ownership (`pin owner`); `0x06` set GO (`go[7:0]`).
+
+## 3. Verification approach
+
+The central methodology is **"executable over prose"**: prose specs pin the *interface*;
+an executable reference pins the *semantics*. It is a chain of deterministic artifacts:
+
+1. **Deterministic oracles, not LLM judges.** Every candidate is gated by a
+   deterministic check (compile, interface, reprogrammability, reset contract), never a
+   model's opinion.
+2. **Conformance checkers** — small, self-tested encodings of the *external* protocol
+   standards (UART 8N1 framing, SPI modes 0–3, I2C START/ACK/STOP) and the ISA opcode
+   map. They are the "gold rules" that no model can bend.
+3. **A golden reference RTL** — the executable *semantic* spec. The prose architecture
+   (§2, §9) cannot fully pin semantics (exact cycle counts, pin-drive behavior); the
+   golden does.
+4. **Mutation testing** — the harness is proven to "have teeth": it must pass the golden
+   and fail known-bad mutants (opcode swap, broken host frame, wrong NOP constant, …).
+
+### How it is tested
+
+The cocotb harness drives the host interface (a deterministic byte-serial driver),
+loads a firmware program, asserts `GO`, captures the pin trace, and checks it against
+the conformance checker. Firmware programs (`firmware/*.asm`, assembled by
+`firmware/assembler.py`) emit UART, SPI, and I2C waveforms.
+
+### Results
+
+```
+verify.test_uart   PASS   (0x55 decoded, 8N1)
+verify.test_spi    PASS   (0xA5 decoded, mode 0)
+verify.test_i2c    PASS   (0xA5 decoded, START+ACK+STOP)
+```
+
+The RTL additionally passes: `iverilog` elaboration, the reprogrammability check, the
+reset contract, **0 latches**, and **0 verilator warnings**.
+
+## 4. AI-tool usage
+
+The design was produced by an orchestration loop (`VeriLoop`) that dispatches the same
+prompt to multiple models (DeepSeek and Anthropic), validates every candidate against a
+deterministic oracle, revises failures in place, and picks the winner by hard metrics —
+never by an LLM judge.
+
+Honest finding, which shaped the methodology: **the models reliably produce
+*structurally* correct RTL (compiles, resets, is reprogrammable) but not
+*functionally* correct RTL or testbenches.** Three bake-off runs could not produce a
+golden reference or a testbench that matched the harness. The deterministic
+infrastructure — conformance checkers, the golden reference, and the harness — is
+therefore **hand-authored**; the models are used for candidate generation and revision,
+gated at every step by executable checks. This is captured as the platform principle:
+*prose pins the interface; an executable reference pins the semantics.*
+
+The final RTL is a model-generated candidate that was selected and then hardened by the
+deterministic oracle (revision loop, 81→0 lint warnings, and the §9 semantic fixes the
+oracle caught).
+
+## 5. Reprogrammability
+
+After fabrication, a host (e.g. the RP2350 on the demo board) loads a program through
+the byte-serial host interface and asserts `GO`. The same silicon can therefore
+implement UART, SPI, I2C — and, within its timing envelope, protocols it was never
+designed for. Example programs and the assembler are included in `firmware/`.

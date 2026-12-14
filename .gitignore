@@ -1,0 +1,6 @@
+# cocotb / simulator build artifacts
+test/sim_build/
+test/results.xml
+test/*.fst
+test/*.vcd
+test/__pycache__/
