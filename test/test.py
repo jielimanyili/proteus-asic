@@ -266,7 +266,7 @@ def usb_nrzi(byte):
     def _or(d, s):  return (0x0D << 26) | ((d & 7) << 19) | ((s & 7) << 16)
     def _shl(d, n): return (0x0E << 26) | ((d & 7) << 19) | ((n & 0x1F) << 8)
     def _shr(d, n): return (0x0E << 26) | (1 << 22) | ((d & 7) << 19) | ((n & 0x1F) << 8)
-    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x7F)
+    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x3F)
 
     p, L = [], {}
     def emit(*ws):
@@ -375,7 +375,7 @@ def _emulate_nrzi(prog, max_steps=400):
         imm8 = w & 0xFF
         n = (w >> 8) & 0x1F
         cond = (w >> 8) & 0xF
-        tgt = w & 0x7F
+        tgt = w & 0x3F
 
         def gs(c):
             return {X: regs[X], Y: regs[Y], NULL: 0, STATUS: regs[STATUS],
@@ -432,7 +432,7 @@ def i2c_target(addr, ack_pin=1):
     def _or(d, s):  return (0x0D << 26) | ((d & 7) << 19) | ((s & 7) << 16)
     def _shl(d, n): return (0x0E << 26) | ((d & 7) << 19) | ((n & 0x1F) << 8)
     def _shr(d, n): return (0x0E << 26) | (1 << 22) | ((d & 7) << 19) | ((n & 0x1F) << 8)
-    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x7F)
+    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x3F)
     def _wait(pol, idx): return (0x01 << 26) | ((pol & 1) << 8) | (idx & 0xFF)
     def _nop(d=0): return (0x10 << 26) | ((d & 0x1F) << 8)
 
@@ -492,7 +492,7 @@ async def test_io_bidir(dut):
     def _mov(d, s): return (0x06 << 26) | ((d & 7) << 19) | ((s & 7) << 16)
     def _shr(d, n): return (0x0E << 26) | (1 << 22) | ((d & 7) << 19) | ((n & 0x1F) << 8)
     def _wait(pol, idx): return (0x01 << 26) | ((pol & 1) << 8) | (idx & 0xFF)
-    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x7F)
+    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x3F)
 
     # drive io[2]=1; wait io_in[2] high; then drive out_pins[0]=1; halt
     prog = [

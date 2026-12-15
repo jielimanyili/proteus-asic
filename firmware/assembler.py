@@ -55,7 +55,7 @@ def assemble_line(line: str) -> int | None:
         # WAIT src, pol, idx: src (0=pin,1=irq,2=xsm,3=fifo) in [18:16], pol in [8], idx in [7:0]
         return (op << 26) | (_imm(ops[0]) << 16) | ((_imm(ops[1]) & 1) << 8) | (_imm(ops[2]) & 0xFF)
     if m == "JMP":
-        return (op << 26) | ((_imm(ops[0]) & 0xF) << 8) | (_imm(ops[1]) & 0x7F)
+        return (op << 26) | ((_imm(ops[0]) & 0xF) << 8) | (_imm(ops[1]) & 0x3F)
     if m in ("ADD", "SUB", "XOR", "AND", "OR"):
         return (op << 26) | (_reg(ops[0]) << 19) | (_reg(ops[1]) << 16)
     if m in ("CPY", "RET", "XSM_RECV"):

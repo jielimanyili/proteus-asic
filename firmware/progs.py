@@ -105,7 +105,7 @@ def usb_nrzi(byte: int) -> list[int]:
     def _or(d, s):  return (0x0D << 26) | ((d & 7) << 19) | ((s & 7) << 16)
     def _shl(d, n): return (0x0E << 26) | ((d & 7) << 19) | ((n & 0x1F) << 8)
     def _shr(d, n): return (0x0E << 26) | (1 << 22) | ((d & 7) << 19) | ((n & 0x1F) << 8)
-    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x7F)
+    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x3F)
 
     p: list[int] = []
     labels: dict[str, int] = {}
@@ -194,7 +194,7 @@ def i2c_target(addr: int, ack_pin: int = 1) -> list[int]:
     def _or(d, s):  return (0x0D << 26) | ((d & 7) << 19) | ((s & 7) << 16)
     def _shl(d, n): return (0x0E << 26) | ((d & 7) << 19) | ((n & 0x1F) << 8)
     def _shr(d, n): return (0x0E << 26) | (1 << 22) | ((d & 7) << 19) | ((n & 0x1F) << 8)
-    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x7F)
+    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x3F)
     def _wait(pol, idx): return (0x01 << 26) | ((pol & 1) << 8) | (idx & 0xFF)
     def _nop(d=0): return (0x10 << 26) | ((d & 0x1F) << 8)
 

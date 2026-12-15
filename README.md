@@ -24,7 +24,7 @@ and I/O envelope — including protocols it was never designed for.
 |---|---|
 | State machines | 3 PIO-style SMs (SM0–SM2), each a 4-state sequencer (`FETCH → EXEC → DELAY → WAIT`) |
 | Instruction set | 21 opcodes, 32-bit fixed-length word (6-bit opcode at `[31:26]`), 16-bit datapath |
-| Instruction memory | 128 × 32-bit instructions per SM (flop-based, 7-bit PC) |
+| Instruction memory | 64 × 32-bit instructions per SM (flop-based, 6-bit PC) |
 | Registers / SM | 16-bit `X`, `Y`, `ISR`, `OSR`, `STATUS`, carry; `PC`, delay counter, 8-deep call stack |
 | FIFOs | 12 total (4 per SM: 2 TX + 2 RX), 8 × 16-bit each |
 | Interconnect | 16-bit cross-SM bus (XSM) + 4 global IRQ flags |
