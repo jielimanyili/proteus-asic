@@ -25,13 +25,23 @@ def uart_tx(byte, delay=8):
     prog += [_set(0, 0x01), _nop(delay)]               # stop bit
     return prog
 
-def spi_tx(byte, delay=4):
-    prog = [_set(0, 0x00), _nop(delay)]                # idle: SCK=0, MOSI=0
+def spi_tx(byte, mode=0, delay=4):
+    cpol = (mode >> 1) & 1
+    cpha = mode & 1
+    idle = cpol
+    prog = [_set(0, idle), _nop(delay)]                # idle: SCK=idle, MOSI=0
+    prev = 0
     for b in range(7, -1, -1):                         # MSB first
         mosi = ((byte >> b) & 1) << 1
-        prog += [_set(0, mosi)]                        # set MOSI (SCK low)
-        prog += [_set(0, mosi | 1)]                    # SCK high (sample)
-        prog += [_set(0, mosi)]                        # SCK low
+        if cpha == 0:
+            prog += [_set(0, mosi | idle), _nop(delay)]          # set MOSI (SCK idle)
+            prog += [_set(0, mosi | (1 - idle)), _nop(delay)]    # SCK toggle (leading, sample)
+            prog += [_set(0, mosi | idle), _nop(delay)]          # SCK back (trailing)
+        else:
+            prog += [_set(0, prev | (1 - idle)), _nop(delay)]    # SCK toggle (leading)
+            prog += [_set(0, mosi | (1 - idle)), _nop(delay)]    # set MOSI (SCK held)
+            prog += [_set(0, mosi | idle), _nop(delay)]          # SCK back (trailing, sample)
+        prev = mosi
     return prog
 
 def i2c_tx(byte, delay=4):
@@ -39,13 +49,13 @@ def i2c_tx(byte, delay=4):
     prog += [_set(0, 0x01), _nop(delay)]               # START: SCL=1, SDA=0
     for b in range(7, -1, -1):                         # MSB first
         sda = ((byte >> b) & 1) << 1
-        prog += [_set(0, sda)]                         # SCL=0, SDA=bit
-        prog += [_set(0, sda | 1)]                     # SCL=1, SDA=bit
+        prog += [_set(0, sda), _nop(delay)]                         # SCL=0, SDA=bit
+        prog += [_set(0, sda | 1), _nop(delay)]                     # SCL=1, SDA=bit
     prog += [_set(0, 0x00), _nop(delay)]               # ACK: SCL=0, SDA=0
-    prog += [_set(0, 0x01)]                            # SCL=1, SDA=0 (ACK)
+    prog += [_set(0, 0x01), _nop(delay)]                            # SCL=1, SDA=0 (ACK)
     prog += [_set(0, 0x00), _nop(delay)]               # STOP prelude
-    prog += [_set(0, 0x01)]                            # SCL=1, SDA=0
-    prog += [_set(0, 0x03)]                            # SDA rises while SCL high -> STOP
+    prog += [_set(0, 0x01), _nop(delay)]                            # SCL=1, SDA=0
+    prog += [_set(0, 0x03), _nop(delay)]                            # SDA rises while SCL high -> STOP
     return prog
 
 # --- host interface (ARCHITECTURE.md §5.1) ---
@@ -78,6 +88,10 @@ async def _setup(dut):
     dut.ena.value = 1
     dut.ui_in.value = 0
     dut.uio_in.value = 0
+    await _reset(dut)
+
+
+async def _reset(dut):
     dut.rst_n.value = 0
     await ClockCycles(dut.clk, 6)
     dut.rst_n.value = 1
@@ -117,15 +131,17 @@ def _uart_check(trace):
     assert bit(9) == 1, "stop bit not high"
     return byte
 
-def _spi_check(trace):
+def _spi_check(trace, mode=0):
     sck = [(v >> 0) & 1 for v in trace]
     mosi = [(v >> 1) & 1 for v in trace]
-    assert sck[0] == 0, "SCK idle not low (mode 0)"
+    cpol = (mode >> 1) & 1
+    cpha = mode & 1
+    assert sck[0] == cpol, f"SCK idle {sck[0]} != CPOL {cpol} (mode {mode})"
     edges = [i for i in range(1, len(sck)) if sck[i-1] != sck[i]]
     assert len(edges) >= 16, f"not enough clock edges ({len(edges)})"
     byte = 0
     for b in range(8):
-        byte = (byte << 1) | mosi[edges[2*b]]       # sample leading edge (CPHA=0), MSB first
+        byte = (byte << 1) | mosi[edges[2*b + cpha]]   # MSB first; sample at CPHA edge
     return byte
 
 def _i2c_check(trace):
@@ -163,10 +179,69 @@ async def test_uart(dut):
 @cocotb.test()
 async def test_spi(dut):
     await _setup(dut)
-    await _load(dut, spi_tx(0xA5, delay=4))
-    byte = _spi_check(await _capture(dut))
-    assert byte == 0xA5, f"SPI decoded {byte:#x}, expected 0xA5"
-    dut._log.info(f"SPI 0x{byte:02X} OK")
+    for mode in range(4):
+        await _reset(dut)
+        await _load(dut, spi_tx(0xA5, mode, delay=4))
+        byte = _spi_check(await _capture(dut), mode)
+        assert byte == 0xA5, f"SPI mode {mode} decoded {byte:#x}, expected 0xA5"
+        dut._log.info(f"SPI mode {mode} 0x{byte:02X} OK")
+
+def usb_crc(byte):
+    """USB CRC-16 (poly 0x8005 reflected -> 0xA001) of one byte; outputs 0xAA, lo, hi."""
+    PINS, X, Y, ISR, OSR = 0, 1, 2, 5, 6
+    def _op(o, d, s=0): return (o << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _set(d, i): return (0x08 << 26) | ((d & 7) << 19) | (i & 0xFF)
+    def _shr(d, n): return (0x0E << 26) | (1 << 22) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _shl(d, n): return (0x0E << 26) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x3F)
+    p = []
+    p += [_set(X, 0xFF), _set(Y, 0xFF), _shr(Y, 8), _op(0x0D, X, Y)]   # X=0xFFFF
+    p += [_set(ISR, 1), _shr(ISR, 8)]                                  # ISR=1
+    p += [_set(OSR, 0xA0), _set(Y, 1), _shr(Y, 8), _op(0x0D, OSR, Y)]  # OSR=0xA001
+    p += [_set(Y, byte), _shr(Y, 8)]                                   # Y=byte
+    p += [_op(0x0B, X, Y)]                                             # crc ^= byte
+    for _ in range(8):
+        p += [_op(0x06, Y, X), _op(0x0C, Y, ISR), _shr(X, 1)]          # Y=LSB; X>>=1
+        skip = len(p)
+        p += [_jmp(3, 0)]
+        p += [_op(0x0B, X, OSR)]
+        p[skip] = _jmp(3, len(p))
+    p += [_set(PINS, 0xAA), _op(0x06, PINS, X), _shl(X, 8), _op(0x06, PINS, X)]
+    return p
+
+
+def _usb_crc_check(trace, byte):
+    def crc16(b):
+        crc = 0xFFFF
+        crc ^= b
+        for _ in range(8):
+            crc = ((crc >> 1) ^ 0xA001) if (crc & 1) else (crc >> 1)
+        return crc & 0xFFFF
+    idx = next((i for i in range(len(trace)) if trace[i] == 0xAA), None)
+    assert idx is not None, "no 0xAA marker"
+    vals = []
+    cur = 0xAA
+    for v in trace[idx + 1:]:
+        if v != cur:
+            vals.append(v)
+            cur = v
+        if len(vals) == 2:
+            break
+    assert len(vals) == 2, "CRC bytes missing"
+    got = (vals[0] << 8) | vals[1]  # firmware outputs hi then lo
+    return got == crc16(byte), got
+
+
+@cocotb.test()
+async def test_usb_crc(dut):
+    await _setup(dut)
+    for byte in (0xA5, 0x3F, 0x7E):
+        await _reset(dut)
+        await _load(dut, usb_crc(byte))
+        ok, got = _usb_crc_check(await _capture(dut), byte)
+        assert ok, f"USB CRC 0x{byte:02X}: got {got:#06x}"
+        dut._log.info(f"USB CRC 0x{byte:02X} = {got:#06x} OK")
+
 
 @cocotb.test()
 async def test_i2c(dut):
@@ -175,4 +250,321 @@ async def test_i2c(dut):
     byte = _i2c_check(await _capture(dut))
     assert byte == 0xA5, f"I2C decoded {byte:#x}, expected 0xA5"
     dut._log.info(f"I2C 0x{byte:02X} OK")
+
+
+# --- USB NRZI + bit-stuffing (previously "resume-later", now landed) ---
+def usb_nrzi(byte):
+    """USB-LS NRZI + bit-stuffing, LSB-first, level on out_pins[0]. 40 instructions.
+
+    Registers: OSR=data+sentinel(bit 8), X=scratch, Y=level(bit 8), ISR=run-length
+    (shifted-1; 64 == 6 ones), STATUS=constant 1.
+    """
+    PINS, X, Y, STATUS, ISR, OSR = 0, 1, 2, 4, 5, 6
+    def _set(d, i): return (0x08 << 26) | ((d & 7) << 19) | (i & 0xFF)
+    def _mov(d, s): return (0x06 << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _out(d, n): return (0x03 << 26) | ((d & 7) << 16) | ((n & 0x1F) << 8)
+    def _or(d, s):  return (0x0D << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _shl(d, n): return (0x0E << 26) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _shr(d, n): return (0x0E << 26) | (1 << 22) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x7F)
+
+    p, L = [], {}
+    def emit(*ws):
+        for w in ws:
+            p.append(w)
+    def label(n):
+        L[n] = len(p)
+    def patch(n, w):
+        p[L[n]] = w
+
+    emit(_set(Y, 1))
+    emit(_set(STATUS, 1), _shr(STATUS, 8))
+    emit(_mov(ISR, STATUS))
+    emit(_set(OSR, 1))
+    emit(_set(X, byte), _shr(X, 8))
+    emit(_or(OSR, X))
+    emit(_mov(PINS, Y))
+
+    label("loop")
+    emit(_mov(X, OSR), _shr(X, 1))
+    label("pchk"); emit(_jmp(1, 0))
+    emit(_out(X, 1))
+    label("pone"); emit(_jmp(2, 0))
+    emit(_mov(X, Y), _shr(X, 8))
+    label("ps0"); emit(_jmp(2, 0))
+    emit(_set(Y, 1))
+    label("pzr"); emit(_jmp(0, 0))
+    label("s0"); emit(_set(Y, 0))
+    label("zr"); emit(_mov(ISR, STATUS))
+    label("pout0"); emit(_jmp(0, 0))
+
+    label("one")
+    emit(_shl(ISR, 1), _mov(X, ISR), _shr(X, 6))
+    label("pstf"); emit(_jmp(2, 0))
+    label("pout1"); emit(_jmp(0, 0))
+    label("stuff")
+    emit(_mov(PINS, Y))
+    emit(_mov(X, Y), _shr(X, 8))
+    label("ps1"); emit(_jmp(2, 0))
+    emit(_set(Y, 1))
+    label("psd"); emit(_jmp(0, 0))
+    label("s1"); emit(_set(Y, 0))
+    label("sd"); emit(_mov(ISR, STATUS))
+    emit(_mov(PINS, Y))
+    label("ploop2"); emit(_jmp(0, 0))
+
+    label("out"); emit(_mov(PINS, Y))
+    label("ploop"); emit(_jmp(0, 0))
+    label("done"); emit(_jmp(0, 0))
+
+    patch("pchk", _jmp(1, L["done"]))
+    patch("pone", _jmp(2, L["one"]))
+    patch("ps0", _jmp(2, L["s0"]))
+    patch("pzr", _jmp(0, L["zr"]))
+    patch("pout0", _jmp(0, L["out"]))
+    patch("pstf", _jmp(2, L["stuff"]))
+    patch("pout1", _jmp(0, L["out"]))
+    patch("ps1", _jmp(2, L["s1"]))
+    patch("psd", _jmp(0, L["sd"]))
+    patch("ploop2", _jmp(0, L["loop"]))
+    patch("ploop", _jmp(0, L["loop"]))
+    patch("done", _jmp(0, L["done"]))
+    return p
+
+
+def _nrzi_ref(bits, start=1):
+    """Reference NRZI + bit-stuffing encoder (mirrors conformance._make_usb_nrzi_checker)."""
+    level, ones, wave = start, 0, [start]
+    for b in bits:
+        if b == 0:
+            level, ones = 1 - level, 0
+        else:
+            ones += 1
+        wave.append(level)
+        if ones == 6:
+            level, ones = 1 - level, 0
+            wave.append(level)
+    return wave
+
+
+def _nrzi_distinct(seq):
+    """Collapse consecutive equal levels (keeps the level at every transition)."""
+    out = []
+    for v in seq:
+        if not out or out[-1] != v:
+            out.append(v)
+    return out
+
+
+def _emulate_nrzi(prog, max_steps=400):
+    """Functional SM emulator (mirrors protocol_emu.v semantics). Returns the wave
+    (the level emitted on each MOV PINS, Y). Not cycle-accurate to the fetch
+    pipeline; used only to cross-check the firmware's *logical* output sequence."""
+    PINS, X, Y, NULL, STATUS, ISR, OSR, XSM = 0, 1, 2, 3, 4, 5, 6, 7
+    regs = {X: 0, Y: 0, STATUS: 0, ISR: 0, OSR: 0}
+    pins = 0
+    wave = []
+    pc = 0
+    steps = 0
+    while 0 <= pc < len(prog) and steps < max_steps:
+        steps += 1
+        w = prog[pc]
+        op = w >> 26
+        dst = (w >> 19) & 7
+        src = (w >> 16) & 7
+        imm8 = w & 0xFF
+        n = (w >> 8) & 0x1F
+        cond = (w >> 8) & 0xF
+        tgt = w & 0x7F
+
+        def gs(c):
+            return {X: regs[X], Y: regs[Y], NULL: 0, STATUS: regs[STATUS],
+                    ISR: regs[ISR], OSR: regs[OSR], XSM: 0, PINS: pins & 0xFF}.get(c, 0)
+
+        def wd(c, v):
+            nonlocal pins
+            v &= 0xFFFF
+            if c == X: regs[X] = v
+            elif c == Y: regs[Y] = v
+            elif c == STATUS: regs[STATUS] = v
+            elif c == ISR: regs[ISR] = v
+            elif c == OSR: regs[OSR] = v
+            elif c == PINS:
+                pins = (v >> 8) & 0xFF
+                wave.append(pins & 1)
+
+        pc += 1
+        if op == 0x00:
+            take = (cond == 0) or (cond == 1 and regs[X] == 0) or (cond == 2 and regs[X] != 0) or \
+                   (cond == 3 and regs[Y] == 0) or (cond == 4 and regs[Y] != 0) or \
+                   (cond == 5 and regs[X] != regs[Y])
+            if take:
+                pc = tgt
+        elif op == 0x08:
+            wd(dst, imm8 << 8)
+        elif op == 0x06:
+            wd(dst, gs(src))
+        elif op == 0x03:
+            nn = 16 if n == 0 else n
+            wd(src, gs(OSR) & ((0xFFFF if nn >= 16 else (1 << nn) - 1)))
+            regs[OSR] = (regs[OSR] >> nn) & 0xFFFF
+        elif op in (0x09, 0x0A, 0x0B, 0x0C, 0x0D):
+            a, b = gs(dst), gs(src)
+            wd(dst, {0x09: a + b, 0x0A: a - b, 0x0B: a ^ b, 0x0C: a & b, 0x0D: a | b}[op])
+        elif op == 0x0E:
+            nn = 16 if n == 0 else n
+            if (w >> 22) & 1 == 0:
+                wd(dst, (gs(dst) << nn) & 0xFFFF)
+            else:
+                wd(dst, gs(dst) >> nn)
+    return wave
+
+
+def i2c_target(addr, ack_pin=1):
+    """I2C target: read SCL/SDA (in_pins[0..1]) and drive ACK (out_pins[ack_pin]) on match.
+
+    SCL = in_pins[0], SDA = in_pins[1]. Waits for START (SDA fall while SCL high), clocks
+    in 8 address bits MSB-first, and drives the ACK pin high when the byte == addr.
+    """
+    PINS, X, Y, STATUS, ISR = 0, 1, 2, 4, 5
+    def _set(d, i): return (0x08 << 26) | ((d & 7) << 19) | (i & 0xFF)
+    def _mov(d, s): return (0x06 << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _or(d, s):  return (0x0D << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _shl(d, n): return (0x0E << 26) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _shr(d, n): return (0x0E << 26) | (1 << 22) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x7F)
+    def _wait(pol, idx): return (0x01 << 26) | ((pol & 1) << 8) | (idx & 0xFF)
+    def _nop(d=0): return (0x10 << 26) | ((d & 0x1F) << 8)
+
+    p, L = [], {}
+    def emit(*ws):
+        for w in ws:
+            p.append(w)
+    def label(n):
+        L[n] = len(p)
+    def patch(n, w):
+        p[L[n]] = w
+
+    # PC 0: skip the SDA==1 handler (which lives at PC 1 == pin 1, the SDA pin)
+    emit(_jmp(0, 0))
+    # PC 1..3: setbit handler (reached via JMP 6,1 = "SDA (pin 1) is high")
+    emit(_shl(X, 1), _or(X, STATUS))
+    label("pthandler"); emit(_jmp(0, 0))
+
+    label("main")
+    emit(_set(PINS, 0))
+    emit(_set(STATUS, 1), _shr(STATUS, 8))
+    emit(_set(ISR, 0x80), _shr(ISR, 8))
+    emit(_wait(1, 0))
+    emit(_wait(0, 1))
+
+    label("loop")
+    emit(_wait(0, 0))
+    emit(_wait(1, 0))
+    emit(_jmp(6, 1))
+    emit(_shl(X, 1))
+    label("next")
+    emit(_shr(ISR, 1), _mov(Y, ISR))
+    label("ploop"); emit(_jmp(4, 0))
+
+    emit(_set(Y, addr), _shr(Y, 8))
+    label("pnoack"); emit(_jmp(5, 0))
+    emit(_set(PINS, 1 << ack_pin))
+    label("noack")
+    emit(_wait(1, 0))
+    emit(_wait(1, 1))
+    label("prestart"); emit(_jmp(0, 0))
+
+    patch("pthandler", _jmp(0, L["next"]))
+    patch("ploop", _jmp(4, L["loop"]))
+    patch("pnoack", _jmp(5, L["noack"]))
+    patch("prestart", _jmp(0, L["loop"]))
+    p[0] = _jmp(0, L["main"])
+    return p
+
+
+@cocotb.test()
+async def test_io_bidir(dut):
+    """The io pins (uio) are bidirectional: the SM can drive them (io_out/io_oe) and
+    read them (io_in). val[7:0] -> io pins, val[15:8] -> out_pins."""
+    PINS, X = 0, 1
+    def _set(d, i): return (0x08 << 26) | ((d & 7) << 19) | (i & 0xFF)
+    def _mov(d, s): return (0x06 << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _shr(d, n): return (0x0E << 26) | (1 << 22) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _wait(pol, idx): return (0x01 << 26) | ((pol & 1) << 8) | (idx & 0xFF)
+    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x7F)
+
+    # drive io[2]=1; wait io_in[2] high; then drive out_pins[0]=1; halt
+    prog = [
+        _set(X, 1), _shr(X, 6), _mov(PINS, X),   # X=0x0004 -> io[2]=1
+        _wait(1, 18),                            # wait io_in[2] high (pin 18 = io[2])
+        _set(PINS, 0x01),                        # out_pins[0]=1
+        _jmp(0, 5),                              # halt (self-loop at PC 5)
+    ]
+    await _setup(dut)
+    await _reset(dut)
+    for pin in list(range(8, 16)) + [18, 19]:    # SM0 owns out_pins[8..15] + io[2..3]
+        await host_frame(dut, 0x03, [pin, 0x01])
+    for pc, instr in enumerate(prog):
+        await host_frame(dut, 0x01, _load_word(0, pc, instr))
+    await host_frame(dut, 0x06, [0x01])          # GO
+
+    await ClockCycles(dut.clk, 150)
+    assert str(dut.uio_oe.value[2]) == "1" and str(dut.uio_out.value[2]) == "1", \
+        "io[2] not driven high (oe/out = %s/%s)" % (dut.uio_oe.value[2], dut.uio_out.value[2])
+
+    dut.uio_in.value = 0x06                      # io_in[2]=1 (HI_CS_n=1 keeps host idle)
+    await ClockCycles(dut.clk, 150)
+    assert str(dut.uo_out.value[0]) == "1", "out_pins[0] not high after reading io_in[2]"
+    dut._log.info("io bidirectional (drive + read) OK")
+
+
+@cocotb.test()
+async def test_i2c_target(dut):
+    await _setup(dut)
+    for addr in (0x42, 0x55):
+        await _reset(dut)
+        await _load(dut, i2c_target(0x42))
+        async def drive(ui, n=40):
+            dut.ui_in.value = ui
+            await ClockCycles(dut.clk, n)
+        await drive(0x03)            # idle: SCL=1, SDA=1
+        await drive(0x01)            # START: SCL=1, SDA=0
+        for b in range(7, -1, -1):   # address, MSB first
+            bit = (addr >> b) & 1
+            await drive(bit << 1)          # SCL=0, SDA=bit
+            await drive((bit << 1) | 1)    # SCL=1, SDA=bit
+        await drive(0x00)            # ACK clock: SCL=0
+        await drive(0x01)            # SCL=1
+        await drive(0x00)            # SCL=0
+        ack = 1 if str(dut.uo_out.value[1]) == "1" else 0
+        expect = 1 if addr == 0x42 else 0
+        assert ack == expect, f"I2C target addr {addr:#04x}: ACK {ack}, expected {expect}"
+        dut._log.info(f"I2C target addr {addr:#04x} ACK={ack} OK")
+
+
+@cocotb.test()
+async def test_usb_nrzi(dut):
+    await _setup(dut)
+    for byte in (0x00, 0x55, 0xA5, 0xFF, 0x3F, 0x7E, 0x7F):
+        bits = [(byte >> i) & 1 for i in range(8)]
+        want = _nrzi_ref(bits)
+
+        # (1) firmware logic: the ISA program emits exactly the reference wave
+        prog = usb_nrzi(byte)
+        wave = _emulate_nrzi(prog)
+        assert wave == want, f"NRZI firmware wave mismatch 0x{byte:02X}: {wave} != {want}"
+
+        # (2) RTL: the transitions (level changes) on out_pins[0] match the reference
+        await _reset(dut)
+        await _load(dut, prog)
+        trace = await _capture(dut)
+        levels = [v & 1 for v in trace]
+        got = _nrzi_distinct(levels)
+        # strip the reset preamble (leading 0s) and compare the transition sequence
+        while got and got[0] == 0:
+            got = got[1:]
+        want_distinct = _nrzi_distinct(want)
+        assert got == want_distinct, f"NRZI 0x{byte:02X}: transitions {got} != {want_distinct}"
+        dut._log.info(f"NRZI 0x{byte:02X} OK")
 

@@ -45,8 +45,17 @@ def assemble_line(line: str) -> int | None:
     if m == "NOP":
         d = _imm(ops[0]) if ops else 0
         return (op << 26) | ((d & 0x1F) << 8)
+    if m == "OUT":
+        # OUT dst, n: dst in bits [18:16], n in bits [12:8] (shift n bits out of OSR, LSB-first)
+        return (op << 26) | (_reg(ops[0]) << 16) | ((_imm(ops[1]) & 0x1F) << 8)
+    if m == "IN":
+        # IN src, n: src in bits [18:16], n in bits [12:8] (shift n bits from src into ISR)
+        return (op << 26) | (_reg(ops[0]) << 16) | ((_imm(ops[1]) & 0x1F) << 8)
+    if m == "WAIT":
+        # WAIT src, pol, idx: src (0=pin,1=irq,2=xsm,3=fifo) in [18:16], pol in [8], idx in [7:0]
+        return (op << 26) | (_imm(ops[0]) << 16) | ((_imm(ops[1]) & 1) << 8) | (_imm(ops[2]) & 0xFF)
     if m == "JMP":
-        return (op << 26) | ((_imm(ops[0]) & 0xF) << 8) | (_imm(ops[1]) & 0x1F)
+        return (op << 26) | ((_imm(ops[0]) & 0xF) << 8) | (_imm(ops[1]) & 0x7F)
     if m in ("ADD", "SUB", "XOR", "AND", "OR"):
         return (op << 26) | (_reg(ops[0]) << 19) | (_reg(ops[1]) << 16)
     if m in ("CPY", "RET", "XSM_RECV"):
@@ -72,6 +81,9 @@ def _self_test() -> None:
     assert assemble("NOP 8")[0] == 0x40000800
     assert assemble("NOP")[0] == (0x10 << 26)
     assert assemble("JMP 0, 5")[0] == 5
+    assert assemble("OUT X, 1")[0] == (0x03 << 26) | (1 << 16) | (1 << 8)
+    assert assemble("IN PINS, 8")[0] == (0x02 << 26) | (0 << 16) | (8 << 8)
+    assert assemble("WAIT 0, 1, 0")[0] == (0x01 << 26) | (1 << 8) | 0
     # a small program with a comment + blank line
     prog = assemble("""
     SET X, 1   ; load 1

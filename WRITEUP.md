@@ -43,12 +43,14 @@ Opcode map: `JMP`(0x00) `WAIT`(0x01) `IN`(0x02) `OUT`(0x03) `PUSH`(0x04) `PULL`(
 `XSM_SEND`(0x13) `XSM_RECV`(0x14); 0x15–0x3F reserved (decode as NOP).
 
 `SET PINS, imm8` maps `imm8` to the 8 output pins `[15:8]` and drives their output
-enables — the primitive that makes firmware-driven pin waveforms concise.
+enables — the primitive that makes firmware-driven pin waveforms concise. A `MOV PINS, r`
+(or `SET PINS`) also writes `r[7:0]` to the 8 **bidirectional** pins `io[0..7]`, so a
+single instruction can drive both the output and the bidirectional pin banks.
 
 ### 2.2 Micro-architecture
 
 Each SM is a 4-state sequencer (`FETCH → EXEC → DELAY → WAIT`), fetching from its own
-32×32-bit instruction memory (flop array, two 16-bit words per instruction). `EXEC` may stall into `DELAY` (a 5-bit post-instruction
+64×32-bit instruction memory (flop array, two 16-bit words per instruction). `EXEC` may stall into `DELAY` (a 5-bit post-instruction
 delay, 0–31 cycles) or `WAIT` (blocking pin/IRQ/FIFO conditions). Pins are driven through
 a per-pin ownership register (4-bit: 0 = unowned/high-Z, 1–4 = owned by SM `n`), so only
 the owning SM may drive a pin. All state is reset by `rst_n` (asynchronous assert,
@@ -97,8 +99,11 @@ the conformance checker. Firmware programs (`firmware/*.asm`, assembled by
 
 ```
 verify.test_uart   PASS   (0x55 decoded, 8N1)
-verify.test_spi    PASS   (0xA5 decoded, mode 0)
+verify.test_spi    PASS   (0xA5 decoded, modes 0–3)
 verify.test_i2c    PASS   (0xA5 decoded, START+ACK+STOP)
+verify.test_usb_crc PASS  (0xA5→0x3B7F, 0x3F→0x50FF, 0x7E→0x603F)
+verify.test_usb_nrzi PASS (0x00, 0x55, 0xA5, 0xFF, 0x3F, 0x7E, 0x7F — NRZI + bit-stuffing)
+verify.test_i2c_target PASS (reads SCL/SDA on in_pins, ACKs on address match 0x42)
 ```
 
 The RTL additionally passes: `iverilog` elaboration, the reprogrammability check, the
@@ -130,3 +135,25 @@ After fabrication, a host (e.g. the RP2350 on the demo board) loads a program th
 the byte-serial host interface and asserts `GO`. The same silicon can therefore
 implement UART, SPI, I2C — and, within its timing envelope, protocols it was never
 designed for. Example programs and the assembler are included in `firmware/`.
+
+## 6. Against the judging criteria
+
+The challenge is judged on **flexibility first** ("can it be reprogrammed for protocols
+it wasn't designed for?"), then architecture + verification, with the write-up weighed
+heavily. This entry's position:
+
+| Criterion | Claim | Evidence |
+|---|---|---|
+| **Flexibility** | A general-purpose protocol engine, not a hardwired UART/SPI/I2C block: a 21-opcode PIO-style ISA + host load path means a new protocol is a new firmware program, not a new chip | §1, §5, `firmware/` |
+| **Protocols demonstrated** | UART 8N1, SPI modes 0–3, I2C **controller** (START/ACK/STOP) and **target** (address match + ACK) — the three wired protocols **concurrently** on 3 SMs — plus firmware **USB CRC-16** and **USB NRZI + bit-stuffing** engines | §3 |
+| **Unique architecture** | PIO-style SMs, per-pin ownership + side-set, a cross-SM bus (XSM), a byte-serial host interface | §2 |
+| **Verification methodology** | "Executable over prose": deterministic oracles (not LLM judges), conformance checkers, a golden reference, and mutation testing that proves the harness has teeth | §3 |
+| **AI-tool usage** | Described honestly in §4 — models generate candidates; hand-authored oracles gate them | §4 |
+
+The one deliberate trade-off: the design closes at **~57% utilization**, leaving headroom
+instead of spending it on a stretch protocol. That is a choice for *flexibility* over area
+density — the headroom could hold more SMs/FIFOs or a USB-LS/10BASE-T block, but the
+baseline engine is the judged deliverable, and the rules themselves note that "a design
+with fewer protocols but a strong architecture and verification approach can definitely be
+competitive."
+
