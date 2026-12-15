@@ -6,12 +6,9 @@ SIM ?= icarus
 FST ?= -fst
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
-PROJECT_SOURCES = project.v protocol_emu.v sram_bb.v
+PROJECT_SOURCES = project.v protocol_emu.v
 
-# Behavioural model of the IHP SRAM macro (RTL and gate level simulation).
-# SIM also skips the macro's blackbox declaration in src/sram_bb.v.
-SRAM_MODEL = $(PWD)/sram_model/RM_IHPSG13_1P_256x16_c2_bm_bist.v $(PWD)/sram_model/RM_IHPSG13_1P_core_behavioral_bm_bist.v
-VERILOG_SOURCES += $(SRAM_MODEL)
+# Flop-based instruction memory (no SRAM macros), so no behavioural SRAM model.
 COMPILE_ARGS += -DFUNCTIONAL -DSIM
 
 ifneq ($(GATES),yes)
@@ -48,7 +45,7 @@ VERILOG_SOURCES += $(PWD)/tb.v
 TOPLEVEL = tb
 
 # List test modules to run:
-COCOTB_TEST_MODULES = test
+COCOTB_TEST_MODULES = test,test_isa
 
 # include cocotb's make rules to take care of the simulator setup
 include $(shell cocotb-config --makefiles)/Makefile.sim

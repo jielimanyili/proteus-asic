@@ -10,11 +10,11 @@ Core facts:
 
 | | |
 |---|---|
-| State machines | 8 (SM0–SM7), PIO-style |
-| Instruction set | 21 opcodes, fixed 32-bit, 6-bit opcode at [31:26] |
-| Registers / SM | X, Y, ISR, OSR, STATUS, scratch, PC, delay counter, 8-deep stack |
-| FIFOs | 32 (4 per SM: 2 TX + 2 RX), 8×32-bit each |
-| Interconnect | 32-bit cross-SM bus (XSM) + 4 global IRQ flags |
+| State machines | 3 (SM0–SM2), PIO-style |
+| Instruction set | 21 opcodes, 32-bit instruction word (6-bit opcode at [31:26]), 16-bit datapath |
+| Registers / SM | 16-bit X, Y, ISR, OSR, STATUS, carry; PC, delay counter, 8-deep stack |
+| FIFOs | 12 (4 per SM: 2 TX + 2 RX), 8×16-bit each |
+| Interconnect | 16-bit cross-SM bus (XSM) + 4 global IRQ flags |
 | Host interface | byte-serial, 8-bit parallel frames (§5.1), loads firmware + sets GO |
 | Pins | 8 in / 8 out / 8 bidirectional (24 total) |
 
@@ -48,11 +48,13 @@ enables — the primitive that makes firmware-driven pin waveforms concise.
 ### 2.2 Micro-architecture
 
 Each SM is a 4-state sequencer (`FETCH → EXEC → DELAY → WAIT`), fetching from its own
-64×32-bit instruction memory. `EXEC` may stall into `DELAY` (a 5-bit post-instruction
+32×32-bit instruction memory (flop array, two 16-bit words per instruction). `EXEC` may stall into `DELAY` (a 5-bit post-instruction
 delay, 0–31 cycles) or `WAIT` (blocking pin/IRQ/FIFO conditions). Pins are driven through
-a per-pin ownership register (4-bit: 0 = unowned/high-Z, 1–8 = owned by SM `n`), so only
+a per-pin ownership register (4-bit: 0 = unowned/high-Z, 1–4 = owned by SM `n`), so only
 the owning SM may drive a pin. All state is reset by `rst_n` (asynchronous assert,
 synchronous deassert), satisfying "flops do not start at 0".
+
+The design synthesizes to **~57% utilization** on the 8×4 tile (halved imem; DRC + LVS clean).
 
 ### 2.3 Host interface
 

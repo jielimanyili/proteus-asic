@@ -32,9 +32,9 @@ def spi_tx(byte: int, delay: int = 4) -> list[int]:
     prog = [_set(PINS, 0x00), _nop(delay)]            # idle: SCK=0, MOSI=0
     for b in range(7, -1, -1):                        # MSB first
         mosi = ((byte >> b) & 1) << 1
-        prog += [_set(PINS, mosi), _nop(delay)]       # set MOSI (SCK low)
-        prog += [_set(PINS, mosi | 1), _nop(delay)]   # SCK high (sample)
-        prog += [_set(PINS, mosi), _nop(delay)]       # SCK low
+        prog += [_set(PINS, mosi)]                    # set MOSI (SCK low)
+        prog += [_set(PINS, mosi | 1)]                # SCK high (sample)
+        prog += [_set(PINS, mosi)]                    # SCK low
     return prog
 
 
@@ -45,12 +45,12 @@ def i2c_tx(byte: int, delay: int = 4) -> list[int]:
     prog += [_set(PINS, 0x01), _nop(delay)]           # START: SCL=1, SDA=0
     for b in range(7, -1, -1):                        # MSB first
         sda = ((byte >> b) & 1) << 1
-        prog += [_set(PINS, sda), _nop(delay)]        # SCL=0, SDA=bit
-        prog += [_set(PINS, sda | 1), _nop(delay)]    # SCL=1, SDA=bit
+        prog += [_set(PINS, sda)]                     # SCL=0, SDA=bit
+        prog += [_set(PINS, sda | 1)]                 # SCL=1, SDA=bit
     prog += [_set(PINS, 0x00), _nop(delay)]           # ACK: SCL=0, SDA=0
-    prog += [_set(PINS, 0x01), _nop(delay)]           # SCL=1, SDA=0 (target ACK)
+    prog += [_set(PINS, 0x01)]                        # SCL=1, SDA=0 (target ACK)
     prog += [_set(PINS, 0x00), _nop(delay)]           # STOP prelude: SCL=0, SDA=0
-    prog += [_set(PINS, 0x01), _nop(delay)]           # SCL=1, SDA=0
-    prog += [_set(PINS, 0x03), _nop(delay)]           # SDA rises while SCL high -> STOP
+    prog += [_set(PINS, 0x01)]                        # SCL=1, SDA=0
+    prog += [_set(PINS, 0x03)]                        # SDA rises while SCL high -> STOP
     return prog
 

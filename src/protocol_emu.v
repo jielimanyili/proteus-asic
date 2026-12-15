@@ -1,6 +1,6 @@
 // encoding_width: 32
-// sm_count: 8
-// SRAM-mapped instruction memory (8 x RM_IHPSG13_1P_256x16_c2_bm_bist)
+// sm_count: 3
+// Per-SM instruction memory: flop arrays (128x16 = 64 x 32-bit instr/SM)
 
 module protocol_emu (
     input  wire       clk,
@@ -80,57 +80,71 @@ module protocol_emu (
     // ------------------------------------------------------------
     reg [3:0]  pin_owner [0:23];
     reg [7:0]  go;
-    reg [15:0] div_cfg [0:3];
+    reg [15:0] div_cfg [0:2];
 
     // ------------------------------------------------------------
     // Instruction memories: 8 SRAM macros (256x16, 2 words per instr)
     // ------------------------------------------------------------
-    reg [7:0]  imem_addr [0:3];
-    reg [15:0] imem_din  [0:3];
-    reg        imem_wen  [0:3];
-    wire [15:0] imem_dout [0:3];
-    reg [15:0] instr_lo  [0:3];
+    reg [5:0]  imem_addr [0:2];
+    reg [15:0] imem_din  [0:2];
+    reg        imem_wen  [0:2];
+    reg [15:0] imem_dout [0:2];
+    reg [15:0] instr_lo  [0:2];
     reg        imem_wr_req;
     reg [2:0]  imem_wr_sm;
-    reg [6:0]  imem_wr_addr;
+    reg [5:0]  imem_wr_addr;
     reg [15:0] imem_wr_din;
+    reg [15:0] imem_mem_0 [0:63];
+    reg [15:0] imem_mem_1 [0:63];
+    reg [15:0] imem_mem_2 [0:63];
 
-    RM_IHPSG13_1P_256x16_c2_bm_bist imem_sram_0 (.A_CLK(clk), .A_MEN(1'b1), .A_WEN(imem_wen[0]), .A_REN(~imem_wen[0]), .A_ADDR(imem_addr[0]), .A_DIN(imem_din[0]), .A_DLY(1'b1), .A_DOUT(imem_dout[0]), .A_BM(16'hFFFF), .A_BIST_CLK(1'b0), .A_BIST_EN(1'b0), .A_BIST_MEN(1'b0), .A_BIST_WEN(1'b0), .A_BIST_REN(1'b0), .A_BIST_ADDR(8'd0), .A_BIST_DIN(16'd0), .A_BIST_BM(16'd0));
-    RM_IHPSG13_1P_256x16_c2_bm_bist imem_sram_1 (.A_CLK(clk), .A_MEN(1'b1), .A_WEN(imem_wen[1]), .A_REN(~imem_wen[1]), .A_ADDR(imem_addr[1]), .A_DIN(imem_din[1]), .A_DLY(1'b1), .A_DOUT(imem_dout[1]), .A_BM(16'hFFFF), .A_BIST_CLK(1'b0), .A_BIST_EN(1'b0), .A_BIST_MEN(1'b0), .A_BIST_WEN(1'b0), .A_BIST_REN(1'b0), .A_BIST_ADDR(8'd0), .A_BIST_DIN(16'd0), .A_BIST_BM(16'd0));
-    RM_IHPSG13_1P_256x16_c2_bm_bist imem_sram_2 (.A_CLK(clk), .A_MEN(1'b1), .A_WEN(imem_wen[2]), .A_REN(~imem_wen[2]), .A_ADDR(imem_addr[2]), .A_DIN(imem_din[2]), .A_DLY(1'b1), .A_DOUT(imem_dout[2]), .A_BM(16'hFFFF), .A_BIST_CLK(1'b0), .A_BIST_EN(1'b0), .A_BIST_MEN(1'b0), .A_BIST_WEN(1'b0), .A_BIST_REN(1'b0), .A_BIST_ADDR(8'd0), .A_BIST_DIN(16'd0), .A_BIST_BM(16'd0));
-    RM_IHPSG13_1P_256x16_c2_bm_bist imem_sram_3 (.A_CLK(clk), .A_MEN(1'b1), .A_WEN(imem_wen[3]), .A_REN(~imem_wen[3]), .A_ADDR(imem_addr[3]), .A_DIN(imem_din[3]), .A_DLY(1'b1), .A_DOUT(imem_dout[3]), .A_BM(16'hFFFF), .A_BIST_CLK(1'b0), .A_BIST_EN(1'b0), .A_BIST_MEN(1'b0), .A_BIST_WEN(1'b0), .A_BIST_REN(1'b0), .A_BIST_ADDR(8'd0), .A_BIST_DIN(16'd0), .A_BIST_BM(16'd0));
+    always @(posedge clk) begin
+        if (!rst_sync_n) begin
+            imem_dout[0] <= 16'd0;
+            imem_dout[1] <= 16'd0;
+            imem_dout[2] <= 16'd0;
+        end else begin
+            if (imem_wen[0]) imem_mem_0[imem_addr[0]] <= imem_din[0];
+            else             imem_dout[0] <= imem_mem_0[imem_addr[0]];
+            if (imem_wen[1]) imem_mem_1[imem_addr[1]] <= imem_din[1];
+            else             imem_dout[1] <= imem_mem_1[imem_addr[1]];
+            if (imem_wen[2]) imem_mem_2[imem_addr[2]] <= imem_din[2];
+            else             imem_dout[2] <= imem_mem_2[imem_addr[2]];
+        end
+    end
+
+
 
     // ------------------------------------------------------------
     // Per-SM state
     // ------------------------------------------------------------
-    reg [5:0]  pcs [0:3];
-    reg [15:0] X [0:3];
-    reg [15:0] Y [0:3];
-    reg [15:0] ISR [0:3];
-    reg [15:0] OSR [0:3];
-    reg [15:0] status [0:3];
-    reg [5:0]  stack_mem [0:31];
-    reg [2:0]  sp [0:3];
-    reg [2:0]  seq_state [0:3];
-    reg [4:0]  delay_cnt [0:3];
-    reg [31:0] instr_reg [0:3];
-    reg [15:0] div_cnt [0:3];
-    reg [5:0]  isr_cnt [0:3];
-    reg [5:0]  osr_cnt [0:3];
-    reg        carry_flag [0:3];
-    reg [15:0] max_x [0:3];
-    reg [15:0] max_y [0:3];
+    reg [4:0]  pcs [0:2];
+    reg [15:0] X [0:2];
+    reg [15:0] Y [0:2];
+    reg [15:0] ISR [0:2];
+    reg [15:0] OSR [0:2];
+    reg [15:0] status [0:2];
+    reg [4:0]  stack_mem [0:23];
+    reg [2:0]  sp [0:2];
+    reg [2:0]  seq_state [0:2];
+    reg [4:0]  delay_cnt [0:2];
+    reg [31:0] instr_reg [0:2];
+    reg [15:0] div_cnt [0:2];
+    reg [5:0]  isr_cnt [0:2];
+    reg [5:0]  osr_cnt [0:2];
+    reg        carry_flag [0:2];
+    reg [15:0] max_x [0:2];
+    reg [15:0] max_y [0:2];
 
     // ------------------------------------------------------------
     // FIFOs (32 x 8 x 32)
     // ------------------------------------------------------------
-    reg [15:0] fifo_mem_0 [0:31];
-    reg [15:0] fifo_mem_1 [0:31];
-    reg [15:0] fifo_mem_2 [0:31];
-    reg [15:0] fifo_mem_3 [0:31];
-    reg [2:0]  fifo_wr_ptr [0:15];
-    reg [2:0]  fifo_rd_ptr [0:15];
-    reg [3:0]  fifo_cnt [0:15];
+    reg [15:0] fifo_mem_0 [0:23];
+    reg [15:0] fifo_mem_1 [0:23];
+    reg [15:0] fifo_mem_2 [0:23];
+    reg [2:0]  fifo_wr_ptr [0:11];
+    reg [2:0]  fifo_rd_ptr [0:11];
+    reg [3:0]  fifo_cnt [0:11];
 
     // ------------------------------------------------------------
     // Cross-SM bus
@@ -159,7 +173,7 @@ module protocol_emu (
     reg [7:0]  host_payload_cnt;
     reg [2:0]  host_byte_idx;
     reg [4:0]  host_rec_sm;
-    reg [5:0]  host_rec_pc;
+    reg [4:0]  host_rec_pc;
     reg [23:0] host_rec_word;
     reg        host_clk_prev;
 
@@ -248,7 +262,6 @@ module protocol_emu (
                 3'd0: fifo_read = fifo_mem_0[idx];
                 3'd1: fifo_read = fifo_mem_1[idx];
                 3'd2: fifo_read = fifo_mem_2[idx];
-                3'd3: fifo_read = fifo_mem_3[idx];
                 default: fifo_read = 16'd0;
             endcase
         end
@@ -263,7 +276,6 @@ module protocol_emu (
                 3'd0: fifo_mem_0[idx] <= val;
                 3'd1: fifo_mem_1[idx] <= val;
                 3'd2: fifo_mem_2[idx] <= val;
-                3'd3: fifo_mem_3[idx] <= val;
             endcase
         end
     endtask
@@ -355,11 +367,11 @@ module protocol_emu (
     always @(posedge clk) begin
         if (!rst_sync_n) begin
             go <= 8'h00;
-            for (jb = 0; jb < 4; jb = jb + 1)
+            for (jb = 0; jb < 3; jb = jb + 1)
                 div_cfg[jb] <= 16'd0;
-            for (jb = 0; jb < 24; jb = jb + 1)
+            for (jb = 0; jb < 34; jb = jb + 1)
                 pin_owner[jb] <= 4'd0;
-            for (jb = 0; jb < 4; jb = jb + 1)
+            for (jb = 0; jb < 3; jb = jb + 1)
                 host_cmd_mem[jb] <= 37'd0;
             host_wr_ptr     <= 2'd0;
             host_clk_prev   <= 1'b0;
@@ -373,7 +385,7 @@ module protocol_emu (
             host_rec_word   <= 24'd0;
             imem_wr_req  <= 1'b0;
             imem_wr_sm   <= 3'd0;
-            imem_wr_addr <= 7'd0;
+            imem_wr_addr <= 6'd0;
             imem_wr_din  <= 16'd0;
         end else begin
             host_clk_prev <= pin_sync2[16];
@@ -402,19 +414,20 @@ module protocol_emu (
                             8'h01: begin // write instruction memory (2 SRAM half-writes)
                                 case (host_byte_idx)
                                     3'd0: host_rec_sm <= pin_sync2[4:0];
-                                    3'd1: host_rec_pc <= pin_sync2[5:0];
+                                    3'd1: host_rec_pc <= pin_sync2[4:0];
                                     3'd2: host_rec_word[7:0] <= pin_sync2[7:0];
                                     3'd3: begin
                                         host_rec_word[15:8] <= pin_sync2[7:0];
                                         imem_wr_req  <= 1'b1;
                                         imem_wr_sm   <= host_rec_sm[2:0];
-                                        imem_wr_addr <= {host_rec_pc[5:0], 1'b0};
+                                        imem_wr_addr <= {host_rec_pc[4:0], 1'b0};
                                         imem_wr_din  <= {pin_sync2[7:0], host_rec_word[7:0]};
                                     end
+                                    3'd4: host_rec_word[23:16] <= pin_sync2[7:0];
                                     3'd5: begin
                                         imem_wr_req  <= 1'b1;
                                         imem_wr_sm   <= host_rec_sm[2:0];
-                                        imem_wr_addr <= {host_rec_pc[5:0], 1'b1};
+                                        imem_wr_addr <= {host_rec_pc[4:0], 1'b1};
                                         imem_wr_din  <= {pin_sync2[7:0], host_rec_word[23:16]};
                                     end
                                     default: begin end
@@ -423,7 +436,7 @@ module protocol_emu (
                             8'h02: begin // write FIFO
                                 case (host_byte_idx)
                                     3'd0: host_rec_sm <= pin_sync2[4:0];
-                                    3'd1: host_rec_pc <= pin_sync2[5:0];
+                                    3'd1: host_rec_pc <= pin_sync2[4:0];
                                     3'd2: host_rec_word[7:0]   <= pin_sync2[7:0];
                                     3'd3: host_rec_word[15:8]  <= pin_sync2[7:0];
                                     3'd4: host_rec_word[23:16] <= pin_sync2[7:0];
@@ -472,24 +485,24 @@ module protocol_emu (
     // ------------------------------------------------------------
     always @(posedge clk) begin
         if (!rst_sync_n) begin
-            for (jd = 0; jd < 4; jd = jd + 1) begin
-                imem_addr[jd] <= 8'd0;
+            for (jd = 0; jd < 3; jd = jd + 1) begin
+                imem_addr[jd] <= 6'd0;
                 imem_din[jd]  <= 16'd0;
                 imem_wen[jd]  <= 1'b0;
             end
         end else begin
-            for (jd = 0; jd < 4; jd = jd + 1) begin
+            for (jd = 0; jd < 3; jd = jd + 1) begin
                 if (imem_wr_req && imem_wr_sm == jd[2:0]) begin
                     imem_wen[jd]  <= 1'b1;
-                    imem_addr[jd] <= {1'b0, imem_wr_addr};
+                    imem_addr[jd] <= imem_wr_addr;
                     imem_din[jd]  <= imem_wr_din;
                 end else begin
                     imem_wen[jd] <= 1'b0;
                     imem_din[jd] <= 16'd0;
                     case (seq_state[jd])
-                        S_FETCH_LO: imem_addr[jd] <= {1'b0, pcs[jd], 1'b0};
-                        S_FETCH_HI: imem_addr[jd] <= {1'b0, pcs[jd], 1'b1};
-                        default:    imem_addr[jd] <= {1'b0, pcs[jd], 1'b0};
+                        S_FETCH_LO: imem_addr[jd] <= {pcs[jd], 1'b0};
+                        S_FETCH_HI: imem_addr[jd] <= {pcs[jd], 1'b1};
+                        default:    imem_addr[jd] <= {pcs[jd], 1'b0};
                     endcase
                 end
             end
@@ -501,8 +514,8 @@ module protocol_emu (
     // ------------------------------------------------------------
     always @(posedge clk) begin
         if (!rst_sync_n) begin
-            for (jc = 0; jc < 4; jc = jc + 1) begin
-                pcs[jc]       <= 6'd0;
+            for (jc = 0; jc < 3; jc = jc + 1) begin
+                pcs[jc]       <= 5'd0;
                 X[jc]         <= 16'd0;
                 Y[jc]         <= 16'd0;
                 ISR[jc] <= 16'd0;
@@ -520,15 +533,14 @@ module protocol_emu (
                 max_y[jc] <= 16'd0;
                 instr_lo[jc]  <= 16'd0;
             end
-            for (jc = 0; jc < 32; jc = jc + 1)
-                stack_mem[jc] <= 6'd0;
-            for (jc = 0; jc < 32; jc = jc + 1) begin
+            for (jc = 0; jc < 24; jc = jc + 1)
+                stack_mem[jc] <= 5'd0;
+            for (jc = 0; jc < 24; jc = jc + 1) begin
                 fifo_mem_0[jc] <= 16'd0;
                 fifo_mem_1[jc] <= 16'd0;
                 fifo_mem_2[jc] <= 16'd0;
-                fifo_mem_3[jc] <= 16'd0;
             end
-            for (jc = 0; jc < 16; jc = jc + 1) begin
+            for (jc = 0; jc < 12; jc = jc + 1) begin
                 fifo_wr_ptr[jc] <= 3'd0;
                 fifo_rd_ptr[jc] <= 3'd0;
                 fifo_cnt[jc]    <= 4'd0;
@@ -562,7 +574,7 @@ module protocol_emu (
             end
 
             // SM execution
-            for (jc = 0; jc < 4; jc = jc + 1) begin
+            for (jc = 0; jc < 3; jc = jc + 1) begin
                 if (go[jc] && (div_cnt[jc] == div_cfg[jc])) begin
                     case (seq_state[jc])
                         S_FETCH_LO: begin
@@ -577,7 +589,7 @@ module protocol_emu (
                         end
                         S_FETCH2_HI: begin
                             instr_reg[jc] <= {imem_dout[jc], instr_lo[jc]};
-                            pcs[jc]       <= pcs[jc] + 6'd1;
+                            pcs[jc]       <= pcs[jc] + 5'd1;
                             seq_state[jc] <= S_EXEC;
                         end
                         S_EXEC: begin
@@ -585,7 +597,7 @@ module protocol_emu (
                             case (instr_reg[jc][31:26])
                                 6'h00: begin // JMP
                                     if (cond_true(jc[2:0], instr_reg[jc][11:8], instr_reg[jc][7:0]))
-                                        pcs[jc] <= instr_reg[jc][5:0];
+                                        pcs[jc] <= instr_reg[jc][4:0];
                                 end
                                 6'h01: begin // WAIT
                                     if (!wait_cond(jc[2:0], instr_reg[jc][18:16],
@@ -705,11 +717,11 @@ module protocol_emu (
                                 6'h11: begin // CALL
                                     stack_mem[{jc[1:0], sp[jc]}] <= pcs[jc];
                                     sp[jc] <= sp[jc] + 1;
-                                    pcs[jc] <= instr_reg[jc][5:0];
+                                    pcs[jc] <= instr_reg[jc][4:0];
                                 end
                                 6'h12: begin // RET
                                     sp[jc] <= sp[jc] - 1;
-                                    pcs[jc] <= stack_mem[{jc[2:0], sp[jc] - 3'd1}];
+                                    pcs[jc] <= stack_mem[{jc[1:0], sp[jc] - 3'd1}];
                                 end
                                 6'h13: begin // XSM_SEND
                                     xsm_bus   <= get_src(jc[2:0], instr_reg[jc][18:16]);
@@ -740,7 +752,7 @@ module protocol_emu (
             end
 
             // Clock divider counters
-            for (jc = 0; jc < 4; jc = jc + 1) begin
+            for (jc = 0; jc < 3; jc = jc + 1) begin
                 if (div_cnt[jc] >= div_cfg[jc])
                     div_cnt[jc] <= 16'd0;
                 else

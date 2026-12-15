@@ -46,7 +46,7 @@ def assemble_line(line: str) -> int | None:
         d = _imm(ops[0]) if ops else 0
         return (op << 26) | ((d & 0x1F) << 8)
     if m == "JMP":
-        return (op << 26) | ((_imm(ops[0]) & 0xF) << 8) | (_imm(ops[1]) & 0x3F)
+        return (op << 26) | ((_imm(ops[0]) & 0xF) << 8) | (_imm(ops[1]) & 0x1F)
     if m in ("ADD", "SUB", "XOR", "AND", "OR"):
         return (op << 26) | (_reg(ops[0]) << 19) | (_reg(ops[1]) << 16)
     if m in ("CPY", "RET", "XSM_RECV"):

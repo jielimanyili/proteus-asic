@@ -3,7 +3,7 @@ project:
   title:        "Proteus: general-purpose protocol emulator ASIC"
   author:       "VeriLoop"
   discord:      ""
-  description:  "Firmware-reprogrammable protocol emulator (UART/SPI/I2C): 8 PIO-style state machines, 32-bit ISA, loaded via a byte-serial host interface."
+  description:  "Firmware-reprogrammable protocol emulator (UART/SPI/I2C): 3 PIO-style state machines, 16-bit datapath, 32-bit instruction word, loaded via a byte-serial host interface."
   language:     "Verilog"
   clock_hz:     60000000
 
@@ -17,7 +17,6 @@ project:
   source_files:
     - "project.v"
     - "protocol_emu.v"
-    - "sram_bb.v"
 
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
 pinout:

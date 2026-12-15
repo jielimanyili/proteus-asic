@@ -8,83 +8,17 @@
   "LINTER_INCLUDE_PDK_MODELS": 1,
   "CLOCK_PORT": "clk",
   "meta": {
-    "flow": "Classic",
-    "substituting_steps": {
-      "+OpenROAD.GeneratePDN": "Project.ExtendPowerStripes"
-    }
+    "flow": "Classic"
   },
-  "MACROS": {
-    "RM_IHPSG13_1P_256x16_c2_bm_bist": {
-      "instances": {
-        "dut.imem_sram_0": {
-          "location": [
-            3.36,
-            3.78
-          ],
-          "orientation": "FS"
-        },
-        "dut.imem_sram_1": {
-          "location": [
-            240.16,
-            3.78
-          ],
-          "orientation": "FS"
-        },
-        "dut.imem_sram_2": {
-          "location": [
-            476.96,
-            3.78
-          ],
-          "orientation": "FS"
-        },
-        "dut.imem_sram_3": {
-          "location": [
-            713.76,
-            3.78
-          ],
-          "orientation": "FS"
-        }
-      },
-      "gds": [
-        "pdk_dir::libs.ref/sg13cmos5l_sram/gds/RM_IHPSG13_1P_256x16_c2_bm_bist.gds"
-      ],
-      "lef": [
-        "pdk_dir::libs.ref/sg13cmos5l_sram/lef/RM_IHPSG13_1P_256x16_c2_bm_bist.lef"
-      ],
-      "lib": {
-        "*_typ_*": [
-          "pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x16_c2_bm_bist_typ_1p20V_25C.lib"
-        ],
-        "*_fast_*": [
-          "pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x16_c2_bm_bist_fast_1p32V_m55C.lib"
-        ],
-        "*_slow_*": [
-          "pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x16_c2_bm_bist_slow_1p08V_125C.lib"
-        ]
-      }
-    }
-  },
-  "PDN_MACRO_CONNECTIONS": [
-    "dut.imem_sram_0 VPWR VGND VDD! VSS!",
-    "dut.imem_sram_0 VPWR VGND VDDARRAY! VSS!",
-    "dut.imem_sram_1 VPWR VGND VDD! VSS!",
-    "dut.imem_sram_1 VPWR VGND VDDARRAY! VSS!",
-    "dut.imem_sram_2 VPWR VGND VDD! VSS!",
-    "dut.imem_sram_2 VPWR VGND VDDARRAY! VSS!",
-    "dut.imem_sram_3 VPWR VGND VDD! VSS!",
-    "dut.imem_sram_3 VPWR VGND VDDARRAY! VSS!"
-  ],
-  "PDN_CFG": "dir::pdn_cfg.tcl",
-  "EXTEND_STRIPES_SRAM_ARRAY_EVERY_OTHER": true,
   "ERROR_ON_PDN_VIOLATIONS": 0,
-  "RUN_MAGIC_DRC": 0,
+  "RUN_MAGIC_DRC": 1,
   "ERROR_ON_ILLEGAL_OVERLAPS": 0,
   "FP_PDN_VPITCH": 44.96,
   "FP_PDN_VWIDTH": 2.1,
   "FP_PDN_VSPACING": 3.52,
   "FP_PDN_VOFFSET": 6.15,
   "RUN_KLAYOUT_XOR": 0,
-  "RUN_KLAYOUT_DRC": 0,
+  "RUN_KLAYOUT_DRC": 1,
   "DESIGN_REPAIR_BUFFER_OUTPUT_PORTS": 0,
   "TOP_MARGIN_MULT": 1,
   "BOTTOM_MARGIN_MULT": 1,
