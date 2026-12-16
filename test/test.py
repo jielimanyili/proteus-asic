@@ -923,3 +923,70 @@ async def test_1wire(dut):
         assert got == byte, f"1-Wire byte {got:#04x} != {byte:#04x}"
         dut._log.info(f"1-Wire 0x{got:02X} OK (reset={reset})")
 
+
+# --- cross-SM (XSM + IRQ) composition demo ---
+def _irq(op, idx):
+    # op: 0=set, 1=clear, 2=wait, 3=status; idx: IRQ flag 0..3
+    return (0x07 << 26) | ((op & 3) << 19) | ((idx & 3) << 10)
+
+def _xsm_send(src):
+    return (0x13 << 26) | ((src & 7) << 16)
+
+def _xsm_recv(dst):
+    return (0x14 << 26) | ((dst & 7) << 19)
+
+def xsm_producer(byte):
+    """SM0 (controller): hold the byte, broadcast it on the XSM bus, raise IRQ 0."""
+    PINS, X = 0, 1
+    def _set(d, i): return (0x08 << 26) | ((d & 7) << 19) | (i & 0xFF)
+    def _shr(d, n): return (0x0E << 26) | (1 << 22) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x1F)
+    p = [_set(X, byte), _shr(X, 8), _xsm_send(X), _irq(0, 0), _jmp(0, 4)]
+    return p
+
+def xsm_emitter(delay=8):
+    """SM1 (transmitter): wait for IRQ 0, latch the XSM byte, emit it as UART 8N1 on out_pins[0]."""
+    PINS, X, Y, ISR, OSR = 0, 1, 2, 5, 6
+    def _set(d, i): return (0x08 << 26) | ((d & 7) << 19) | (i & 0xFF)
+    def _nop(d=0): return (0x10 << 26) | ((d & 0x1F) << 8)
+    def _mov(d, s): return (0x06 << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _or(d, s): return (0x0D << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _shl(d, n): return (0x0E << 26) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _shr(d, n): return (0x0E << 26) | (1 << 22) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _out(d, n): return (0x03 << 26) | ((d & 7) << 16) | ((n & 0x1F) << 8)
+    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x1F)
+    p = []
+    p += [_irq(2, 0)]                          # wait for IRQ 0
+    p += [_xsm_recv(X)]                        # X = the byte (low byte)
+    p += [_set(PINS, 1), _nop(delay)]          # idle (high)
+    p += [_shl(X, 1)]                          # X = byte << 1
+    p += [_set(Y, 0x02), _or(X, Y)]            # X = (byte<<1)|0x200 (framed)
+    p += [_mov(OSR, X)]                        # OSR = framed
+    p += [_set(ISR, 0x02)]                     # bit counter (10 bits)
+    bit_loop = len(p)
+    p += [_out(Y, 1), _shl(Y, 8), _mov(PINS, Y), _nop(delay)]
+    p += [_shr(ISR, 1), _mov(Y, ISR), _jmp(4, bit_loop)]
+    p += [_jmp(0, len(p))]                     # halt
+    return p
+
+
+async def _load2(dut, prog0, prog1):
+    """Load two SMs + start them: SM1 owns out_pins[0], GO starts SM0 + SM1."""
+    await host_frame(dut, 0x03, [8, 0x02])     # pin_owner[8] = 2 (SM1 owns out_pins[0])
+    for pc, instr in enumerate(prog0):
+        await host_frame(dut, 0x01, _load_word(0, pc, instr))
+    for pc, instr in enumerate(prog1):
+        await host_frame(dut, 0x01, _load_word(1, pc, instr))
+    await host_frame(dut, 0x06, [0x03])        # GO: SM0 + SM1
+
+
+@cocotb.test()
+async def test_xsm(dut):
+    await _setup(dut)
+    for byte in (0x55, 0x33):  # LSB=1 bytes, so the start-bit run length == one bit period
+        await _reset(dut)
+        await _load2(dut, xsm_producer(byte), xsm_emitter())
+        got = _uart_check(await _capture(dut))
+        assert got == byte, f"XSM byte {got:#04x} != {byte:#04x}"
+        dut._log.info(f"XSM 0x{got:02X} OK")
+

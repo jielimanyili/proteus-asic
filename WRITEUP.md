@@ -94,8 +94,9 @@ What sets Proteus apart from a stock PIO-style sequencer is that it is built to
   timing — a protocol can be built from cooperating SMs, not one monolithic program.
 
 The payoff is concrete: the same silicon runs UART + SPI + I2C **simultaneously** on three
-SMs, and the XSM/IRQ path is there to coordinate protocols too large or too bidirectional
-for a single 32-instruction SM.
+SMs, and the XSM/IRQ path is *exercised*, not just described — `test_xsm` runs a two-SM
+demo in which SM0 broadcasts a byte on the XSM bus and raises IRQ 0, and SM1 blocks on
+that IRQ, latches the byte, and emits it as UART 8N1.
 
 Commands: `0x01` write instruction memory (`sm pc w[7:0] w[15:8] w[23:16] w[31:24]`);
 `0x03` write pin ownership (`pin owner`); `0x06` set GO (`go[7:0]`).
@@ -154,6 +155,7 @@ test.test_ps2        PASS   (0x1C, 0x32, 0x55 scan codes, LSB-first + odd parity
 test.test_manchester PASS   (0xA5, 0x55, 0x00, 0xFF — IEEE 802.3 Manchester TX)
 test.test_lin        PASS   (break + 0x55 sync + PID 0x4C/0x6A — LIN master header)
 test.test_1wire      PASS   (reset + SKIP ROM 0xCC + 0x5A/0x33 — 1-Wire master TX)
+test.test_xsm        PASS   (SM0 → SM1 byte relay over XSM + IRQ, emitted as UART 8N1)
 test.test_io_bidir   PASS   (drives + reads the bidirectional io pins)
 ```
 

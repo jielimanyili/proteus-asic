@@ -507,3 +507,48 @@ def one_wire(byte: int, delay: int = 4) -> list[int]:
     patch("pwl", _jmp(4, labels["wloop"]))
     patch("done", _jmp(0, labels["done"]))
     return p
+
+
+def xsm_producer(byte: int) -> list[int]:
+    """SM0 (controller) of the cross-SM demo: broadcast `byte` on the XSM bus, then
+    raise IRQ 0 to wake SM1. 5 instructions."""
+    X = 1
+
+    def _set(d, i): return (0x08 << 26) | ((d & 7) << 19) | (i & 0xFF)
+    def _shr(d, n): return (0x0E << 26) | (1 << 22) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _irq(op, idx): return (0x07 << 26) | ((op & 3) << 19) | ((idx & 3) << 10)
+    def _xsm_send(src): return (0x13 << 26) | ((src & 7) << 16)
+    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x1F)
+
+    return [_set(X, byte), _shr(X, 8), _xsm_send(X), _irq(0, 0), _jmp(0, 4)]
+
+
+def xsm_emitter(delay: int = 8) -> list[int]:
+    """SM1 (transmitter) of the cross-SM demo: wait for IRQ 0, latch the XSM byte, and
+    emit it as UART 8N1 (framed) on out_pins[0]. 17 instructions."""
+    PINS, X, Y, ISR, OSR = 0, 1, 2, 5, 6
+
+    def _set(d, i): return (0x08 << 26) | ((d & 7) << 19) | (i & 0xFF)
+    def _nop(d=0): return (0x10 << 26) | ((d & 0x1F) << 8)
+    def _mov(d, s): return (0x06 << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _or(d, s): return (0x0D << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _shl(d, n): return (0x0E << 26) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _shr(d, n): return (0x0E << 26) | (1 << 22) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _out(d, n): return (0x03 << 26) | ((d & 7) << 16) | ((n & 0x1F) << 8)
+    def _irq(op, idx): return (0x07 << 26) | ((op & 3) << 19) | ((idx & 3) << 10)
+    def _xsm_recv(dst): return (0x14 << 26) | ((dst & 7) << 19)
+    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x1F)
+
+    p: list[int] = []
+    p += [_irq(2, 0)]                          # wait for IRQ 0
+    p += [_xsm_recv(X)]                        # X = the byte (low byte)
+    p += [_set(PINS, 1), _nop(delay)]          # idle (high)
+    p += [_shl(X, 1)]                          # X = byte << 1
+    p += [_set(Y, 0x02), _or(X, Y)]            # X = (byte<<1)|0x200 (framed)
+    p += [_mov(OSR, X)]                        # OSR = framed
+    p += [_set(ISR, 0x02)]                     # bit counter (10 bits)
+    bit_loop = len(p)
+    p += [_out(Y, 1), _shl(Y, 8), _mov(PINS, Y), _nop(delay)]
+    p += [_shr(ISR, 1), _mov(Y, ISR), _jmp(4, bit_loop)]
+    p += [_jmp(0, len(p))]                     # halt
+    return p
