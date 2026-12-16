@@ -2,6 +2,9 @@ name: gds
 
 on:
   push:
+    paths:
+      - 'src/**'       # RTL (project.v, protocol_emu.v) + flow config (config.json)
+      - 'info.yaml'    # tile size / source-file list
   workflow_dispatch:
 
 jobs:
