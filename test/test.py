@@ -840,3 +840,86 @@ async def test_lin(dut):
         assert brk >= 13 * bp, f"LIN break {brk} cycles < 13*{bp}"
         dut._log.info(f"LIN id={id6:#04x} pid={pid:#04x} OK (bp={bp}, break={brk})")
 
+
+def one_wire(byte, delay=4):
+    """1-Wire master TX on out_pins[0] (open-drain single wire, scaled timing):
+    reset (long low) + write SKIP ROM (0xCC) + write byte, LSB-first. 26 instructions."""
+    PINS, X, Y, ISR, OSR = 0, 1, 2, 5, 6
+    def _set(d, i): return (0x08 << 26) | ((d & 7) << 19) | (i & 0xFF)
+    def _nop(d=0): return (0x10 << 26) | ((d & 0x1F) << 8)
+    def _mov(d, s): return (0x06 << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _or(d, s): return (0x0D << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _shr(d, n): return (0x0E << 26) | (1 << 22) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _out(d, n): return (0x03 << 26) | ((d & 7) << 16) | ((n & 0x1F) << 8)
+    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x1F)
+    p, L = [], {}
+    def emit(*ws):
+        for w in ws:
+            p.append(w)
+    def label(n):
+        L[n] = len(p)
+    def patch(n, w):
+        p[L[n]] = w
+    emit(_set(PINS, 0))                              # reset: pull low
+    emit(_set(X, 0x08))                              # X = 0x0800 (reset counter)
+    label("rloop"); emit(_nop(31), _shr(X, 1))
+    label("prj"); emit(_jmp(2, 0))                   # -> rloop
+    emit(_set(PINS, 1), _nop(delay))                 # release + presence window
+    emit(_set(OSR, 0xCC), _shr(OSR, 8))              # OSR = 0x00CC
+    emit(_set(X, byte), _or(OSR, X))                 # OSR = (byte << 8) | 0xCC
+    emit(_set(ISR, 0x80))                            # bit counter = 0x8000 (16 bits)
+    label("wloop")
+    emit(_out(X, 1))                                 # X = bit, OSR >>= 1
+    label("pw1"); emit(_jmp(2, 0))                   # -> write1
+    emit(_set(PINS, 0), _nop(31), _nop(25), _set(PINS, 1))  # write-0 (long low)
+    label("pnx"); emit(_jmp(0, 0))                   # -> next
+    label("write1")
+    emit(_set(PINS, 0), _nop(4), _set(PINS, 1))      # write-1 (short low)
+    label("next")
+    emit(_shr(ISR, 1), _mov(Y, ISR))
+    label("pwl"); emit(_jmp(4, 0))                   # -> wloop
+    label("done"); emit(_jmp(0, 0))                  # halt
+    patch("prj", _jmp(2, L["rloop"]))
+    patch("pw1", _jmp(2, L["write1"]))
+    patch("pnx", _jmp(0, L["next"]))
+    patch("pwl", _jmp(4, L["wloop"]))
+    patch("done", _jmp(0, L["done"]))
+    return p
+
+
+def _onewire_check(trace, byte):
+    """Decode the 1-Wire frame: reset (long low) + 16 write slots (short=1, long=0)."""
+    line = [v & 1 for v in trace]
+    n = len(line)
+    lows = []
+    i = 0
+    while i < n:
+        if line[i] == 0:
+            j = i
+            while j < n and line[j] == 0:
+                j += 1
+            lows.append(j - i)
+            i = j
+        else:
+            i += 1
+    assert len(lows) >= 17, f"too few low runs ({len(lows)} < 17)"
+    reset = lows[0]
+    assert reset >= 300, f"reset too short ({reset} < 300)"
+    slots = lows[1:17]
+    bits = [1 if d < 30 else 0 for d in slots]
+    cc = sum(bits[k] << k for k in range(8))
+    got = sum(bits[8 + k] << k for k in range(8))
+    return cc, got, reset
+
+
+@cocotb.test()
+async def test_1wire(dut):
+    await _setup(dut)
+    for byte in (0x5A, 0x33):
+        await _reset(dut)
+        await _load(dut, one_wire(byte, delay=4))
+        cc, got, reset = _onewire_check(await _capture(dut), byte)
+        assert cc == 0xCC, f"1-Wire SKIP ROM {cc:#04x} != 0xCC"
+        assert got == byte, f"1-Wire byte {got:#04x} != {byte:#04x}"
+        dut._log.info(f"1-Wire 0x{got:02X} OK (reset={reset})")
+

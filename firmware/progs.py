@@ -447,3 +447,63 @@ def lin_header(id6: int, delay: int = 4) -> list[int]:
     p += [_jmp(0, done)]
     p[pdone] = _jmp(1, done)
     return p
+
+
+def one_wire(byte: int, delay: int = 4) -> list[int]:
+    """1-Wire master TX on out_pins[0] (open-drain single wire, scaled timing):
+    reset (long low) + write SKIP ROM (0xCC) + write `byte`, LSB-first.
+
+    Each bit is a write slot: pull the line low for ~14 cycles (write-1) or ~71
+    cycles (write-0), then release. Timing is scaled (real 1-Wire is microsecond-scale;
+    only the *relative* write-1/write-0 durations matter for decoding). 26 instructions.
+    The ``_make_onewire_checker`` reference is in loop_core.conformance.
+    """
+    PINS, X, Y, ISR, OSR = 0, 1, 2, 5, 6
+
+    def _set(d, i): return (0x08 << 26) | ((d & 7) << 19) | (i & 0xFF)
+    def _nop(d=0): return (0x10 << 26) | ((d & 0x1F) << 8)
+    def _mov(d, s): return (0x06 << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _or(d, s): return (0x0D << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _shr(d, n): return (0x0E << 26) | (1 << 22) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _out(d, n): return (0x03 << 26) | ((d & 7) << 16) | ((n & 0x1F) << 8)
+    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x1F)
+
+    p: list[int] = []
+    labels: dict[str, int] = {}
+
+    def emit(*ws: int) -> None:
+        for w in ws:
+            p.append(w)
+
+    def label(n: str) -> None:
+        labels[n] = len(p)
+
+    def patch(n: str, w: int) -> None:
+        p[labels[n]] = w
+
+    emit(_set(PINS, 0))                       # reset: pull low
+    emit(_set(X, 0x08))                       # X = 0x0800 (reset counter)
+    label("rloop"); emit(_nop(31), _shr(X, 1))
+    label("prj"); emit(_jmp(2, 0))            # patched -> rloop
+    emit(_set(PINS, 1), _nop(delay))          # release + presence window
+    emit(_set(OSR, 0xCC), _shr(OSR, 8))       # OSR = 0x00CC
+    emit(_set(X, byte), _or(OSR, X))          # OSR = (byte << 8) | 0xCC
+    emit(_set(ISR, 0x80))                     # bit counter = 0x8000 (16 bits)
+    label("wloop")
+    emit(_out(X, 1))                          # X = bit, OSR >>= 1
+    label("pw1"); emit(_jmp(2, 0))            # patched -> write1
+    emit(_set(PINS, 0), _nop(31), _nop(25), _set(PINS, 1))   # write-0 (long low)
+    label("pnx"); emit(_jmp(0, 0))            # patched -> next
+    label("write1")
+    emit(_set(PINS, 0), _nop(4), _set(PINS, 1))               # write-1 (short low)
+    label("next")
+    emit(_shr(ISR, 1), _mov(Y, ISR))
+    label("pwl"); emit(_jmp(4, 0))            # patched -> wloop
+    label("done"); emit(_jmp(0, 0))           # halt
+
+    patch("prj", _jmp(2, labels["rloop"]))
+    patch("pw1", _jmp(2, labels["write1"]))
+    patch("pnx", _jmp(0, labels["next"]))
+    patch("pwl", _jmp(4, labels["wloop"]))
+    patch("done", _jmp(0, labels["done"]))
+    return p
