@@ -263,3 +263,68 @@ def i2c_tx(byte: int, delay: int = 4) -> list[int]:
     prog += [_set(PINS, 0x01)]                        # SCL=1, SDA=0
     prog += [_set(PINS, 0x03)]                        # SDA rises while SCL high -> STOP
     return prog
+
+
+def ps2_host() -> list[int]:
+    """PS/2 host (receive): read an 11-bit keyboard frame — start (0), 8 data bits
+    LSB-first, odd parity, stop (1) — on CLK=in_pins[0], DATA=in_pins[1], and drive the
+    received scan code onto out_pins[7:0].
+
+    The byte is built LSB-first with SHL+set-LSB (via the ``JMP 6`` pin-sample trick,
+    same as ``i2c_target``), so it lands bit-reversed in X[7:0]; a final ``SHL 8`` moves
+    it to X[15:8] for the ``MOV PINS`` output. 19 instructions. The ``_make_ps2_checker``
+    reference is in loop_core.conformance.
+    """
+    PINS, X, Y, STATUS, ISR = 0, 1, 2, 4, 5
+
+    def _set(d, i): return (0x08 << 26) | ((d & 7) << 19) | (i & 0xFF)
+    def _mov(d, s): return (0x06 << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _or(d, s):  return (0x0D << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _shl(d, n): return (0x0E << 26) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _shr(d, n): return (0x0E << 26) | (1 << 22) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x1F)
+    def _wait(pol, idx): return (0x01 << 26) | ((pol & 1) << 8) | (idx & 0xFF)
+
+    p: list[int] = []
+    labels: dict[str, int] = {}
+
+    def emit(*ws: int) -> None:
+        for w in ws:
+            p.append(w)
+
+    def label(name: str) -> None:
+        labels[name] = len(p)
+
+    def patch(name: str, w: int) -> None:
+        p[labels[name]] = w
+
+    # PC 0: jump over the setbit handler (which lives at PC 1 == pin 1 == DATA)
+    emit(_jmp(0, 0))
+    # PC 1..2: setbit handler (reached via JMP 6,1 = "DATA (pin 1) is high")
+    emit(_shl(X, 1), _or(X, STATUS))
+    label("pthandler"); emit(_jmp(0, 0))
+
+    label("main")
+    emit(_set(STATUS, 1), _shr(STATUS, 8))            # STATUS = 1
+    emit(_set(ISR, 0x80), _shr(ISR, 8))               # ISR = 0x0080 (8-bit counter)
+    emit(_wait(1, 0))                                 # wait CLK high (idle)
+    emit(_wait(0, 0))                                 # wait CLK low (start bit)
+
+    label("loop")
+    emit(_wait(1, 0))                                 # wait CLK high
+    emit(_wait(0, 0))                                 # wait CLK low (bit valid)
+    emit(_jmp(6, 1))                                  # sample DATA (pin 1) -> setbit if high
+    emit(_shl(X, 1))                                  # bit 0 (fall-through)
+    label("next")
+    emit(_shr(ISR, 1), _mov(Y, ISR))                  # counter >>= 1
+    label("ploop"); emit(_jmp(4, 0))                  # loop while Y != 0
+
+    emit(_shl(X, 8))                                  # move the byte to X[15:8]
+    emit(_mov(PINS, X))                               # out_pins = X[15:8] (reversed scan code)
+    label("halt"); emit(_jmp(0, 0))                   # halt
+
+    patch("pthandler", _jmp(0, labels["next"]))
+    patch("ploop", _jmp(4, labels["loop"]))
+    patch("halt", _jmp(0, labels["halt"]))
+    p[0] = _jmp(0, labels["main"])
+    return p

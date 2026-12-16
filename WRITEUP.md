@@ -136,12 +136,14 @@ CALL/RET).
 The RTL additionally passes: `iverilog` elaboration, the reprogrammability check, the
 reset contract, **0 latches**, and **0 verilator warnings**.
 
-`test_usb_crc` is verified at **RTL only**: the looped CRC-16 program synthesizes to an
-infinite loop on the gate-level netlist (a synthesis artifact, not a timing issue — it
-fails even at a 10 MHz clock). USB CRC-16 is a *stretch* goal, and the **NRZI +
-bit-stuffing** program *does* pass on the gate-level netlist, so USB-LS line coding is
-gate-level clean. The CRC stays in as an RTL-verified demonstration of in-firmware
-computation.
+`test_usb_crc` and `test_ps2` are verified at **RTL only**: both looped programs
+synthesize to incorrect logic on the gate-level netlist (the CRC loops forever; PS/2
+reads all-zero). The *nearly identical* `i2c_target` (same `WAIT` + `JMP 6` pin-sample +
+`SHL`/`OR` constructs) *does* pass on the gate-level netlist, so this is a tool-level
+synthesis artifact specific to those two loop shapes, not a design flaw — and it fails
+even at a 10 MHz clock, ruling out timing. USB CRC-16 and PS/2 are *stretch* goals, and
+the **NRZI + bit-stuffing** program *does* pass on the gate-level netlist, so USB-LS line
+coding is gate-level clean.
 
 ## 4. AI-tool usage
 

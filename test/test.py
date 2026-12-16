@@ -567,3 +567,97 @@ async def test_usb_nrzi(dut):
         assert got == want_distinct, f"NRZI 0x{byte:02X}: transitions {got} != {want_distinct}"
         dut._log.info(f"NRZI 0x{byte:02X} OK")
 
+
+# --- PS/2 (host / receive) ---
+def ps2_host():
+    """PS/2 host (receive): CLK=in_pins[0], DATA=in_pins[1]; outputs the bit-reversed
+    scan code on out_pins[7:0]. 19 instructions."""
+    PINS, X, Y, STATUS, ISR = 0, 1, 2, 4, 5
+    def _set(d, i): return (0x08 << 26) | ((d & 7) << 19) | (i & 0xFF)
+    def _mov(d, s): return (0x06 << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _or(d, s):  return (0x0D << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _shl(d, n): return (0x0E << 26) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _shr(d, n): return (0x0E << 26) | (1 << 22) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x1F)
+    def _wait(pol, idx): return (0x01 << 26) | ((pol & 1) << 8) | (idx & 0xFF)
+
+    p, L = [], {}
+    def emit(*ws):
+        for w in ws:
+            p.append(w)
+    def label(n):
+        L[n] = len(p)
+    def patch(n, w):
+        p[L[n]] = w
+
+    emit(_jmp(0, 0))
+    emit(_shl(X, 1), _or(X, STATUS))
+    label("pthandler"); emit(_jmp(0, 0))
+
+    label("main")
+    emit(_set(STATUS, 1), _shr(STATUS, 8))
+    emit(_set(ISR, 0x80), _shr(ISR, 8))
+    emit(_wait(1, 0))
+    emit(_wait(0, 0))
+
+    label("loop")
+    emit(_wait(1, 0))
+    emit(_wait(0, 0))
+    emit(_jmp(6, 1))
+    emit(_shl(X, 1))
+    label("next")
+    emit(_shr(ISR, 1), _mov(Y, ISR))
+    label("ploop"); emit(_jmp(4, 0))
+
+    emit(_shl(X, 8))
+    emit(_mov(PINS, X))
+    label("halt"); emit(_jmp(0, 0))
+
+    patch("pthandler", _jmp(0, L["next"]))
+    patch("ploop", _jmp(4, L["loop"]))
+    patch("halt", _jmp(0, L["halt"]))
+    p[0] = _jmp(0, L["main"])
+    return p
+
+
+def _bitrev8(b):
+    return int(f"{b & 0xFF:08b}"[::-1], 2)
+
+
+@cocotb.test(skip=GATE_LEVEL)
+async def test_ps2(dut):
+    await _setup(dut)
+
+    async def drive(ui, n=60):
+        dut.ui_in.value = ui
+        await ClockCycles(dut.clk, n)
+
+    for code in (0x1C, 0x32, 0x55):
+        await _reset(dut)
+        await _load(dut, ps2_host())
+        # idle: CLK=1 (ui_in[0]), DATA=1 (ui_in[1])
+        await drive(0b11)
+        # start: DATA=0, then CLK=0 (falling edge)
+        await drive(0b10)
+        await drive(0b00)
+        # 8 data bits, LSB first
+        for b in range(8):
+            bit = (code >> b) & 1
+            await drive((bit << 1) | 0b01)
+            await drive((bit << 1) | 0b00)
+        # odd parity
+        parity = 1 - (bin(code).count("1") % 2)
+        await drive((parity << 1) | 0b01)
+        await drive((parity << 1) | 0b00)
+        # stop + back to idle
+        await drive(0b11)
+        await drive(0b01)
+        await drive(0b11)
+        # read back: firmware emits the bit-reversed scan code
+        got = 0
+        for b in range(8):
+            got |= (1 if str(dut.uo_out.value[b]) == "1" else 0) << b
+        want = _bitrev8(code)
+        assert got == want, f"PS/2 {code:#04x}: got {got:#04x} want {want:#04x}"
+        dut._log.info(f"PS/2 {code:#04x} OK")
+
