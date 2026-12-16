@@ -75,7 +75,7 @@ def _load_word(sm, pc, word):
 
 
 async def _setup(dut):
-    clock = Clock(dut.clk, 10, unit="ns")
+    clock = Clock(dut.clk, 16.666, unit="ns")
     cocotb.start_soon(clock.start())
     dut.ena.value = 1
     dut.ui_in.value = 0

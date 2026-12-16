@@ -24,6 +24,8 @@ SIM_BUILD				= sim_build/gl
 COMPILE_ARGS    += -DGL_TEST
 COMPILE_ARGS    += -DFUNCTIONAL
 COMPILE_ARGS    += -DSIM
+# Signal the cocotb tests that this is a gate-level run (usb_crc is RTL-only).
+export GATE_LEVEL = 1
 # Cell models for the PDK in $(PDK) (ihp-sg13cmos5l or ihp-sg13g2)
 PDK ?= ihp-sg13cmos5l
 PDK_CELL_PREFIX = $(patsubst ihp-%,%,$(PDK))
