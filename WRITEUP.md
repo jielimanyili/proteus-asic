@@ -108,7 +108,7 @@ The same tests run at four levels of fidelity, each catching a different class o
 | layer | what it runs | catches |
 |---|---|---|
 | RTL (cocotb, `test` CI) | `protocol_emu.v` directly | logic bugs |
-| gate-level (`gl_test` CI) | the synthesized netlist + cell models | synthesis bugs (e.g. the looped `usb_crc` — see below) |
+| gate-level (`gl_test` CI) | the synthesized netlist + cell models | synthesis bugs (e.g. the DELAY-4 ABC strategy — see §3) |
 | post-layout SDF | netlist + cell + **wire** delays | timing bugs |
 | physical (DRC/LVS/IR-drop) | the GDS geometry + power grid | geometry + power-connectivity |
 
@@ -124,7 +124,7 @@ whole bring-up path is rehearsed before silicon.
 test.test_uart       PASS   (0x55 decoded, 8N1)
 test.test_spi        PASS   (0xA5 decoded, modes 0–3)
 test.test_i2c        PASS   (0xA5 decoded, START+ACK+STOP)
-test.test_usb_crc    PASS   (0xA5→0x3B7F, 0x3F→0x50FF, 0x7E→0x603F)  — RTL-only (see note)
+test.test_usb_crc    PASS   (0xA5→0x3B7F, 0x3F→0x50FF, 0x7E→0x603F)
 test.test_usb_nrzi   PASS   (0x00, 0x55, 0xA5, 0xFF, 0x3F, 0x7E, 0x7F — NRZI + bit-stuffing)
 test.test_i2c_target PASS   (reads SCL/SDA on in_pins, ACKs on address match 0x42)
 test.test_io_bidir   PASS   (drives + reads the bidirectional io pins)
@@ -136,15 +136,14 @@ CALL/RET).
 The RTL additionally passes: `iverilog` elaboration, the reprogrammability check, the
 reset contract, **0 latches**, and **0 verilator warnings**.
 
-`test_usb_crc`, `test_ps2`, and `test_manchester` are verified at **RTL only**: these
-multi-symbol-output programs synthesize to incorrect logic on the gate-level netlist
-(the CRC loops forever; PS/2 reads all-zero; Manchester outputs a truncated wave). The
-*nearly identical* `i2c_target` (same `WAIT` + `JMP 6` pin-sample + counter loop) and the
-single-bit `usb_nrzi` *do* pass on the gate-level netlist, so this is a tool-level
-synthesis artifact specific to the byte/waveform-output loop shapes, not a design flaw —
-and it fails even at a 10 MHz clock, ruling out timing. USB CRC-16, PS/2, and Manchester
-are *stretch* goals, and the **NRZI + bit-stuffing** program (USB-LS line coding) is
-gate-level clean.
+All firmware programs — including `test_usb_crc`, `test_ps2`, and `test_manchester` —
+pass at **gate level** too. These three byte/waveform-output loop shapes originally
+synthesized to incorrect logic (the CRC looped forever; PS/2 read all-zero; Manchester
+output a truncated wave) because the ASIC flow's default `DELAY 4` ABC strategy ran
+`ifraig -g -K 6` (functional reduction), which corrupted their `AND Y, STATUS` + `JMP`
+loop construct. The fix pins `SYNTH_STRATEGY` to `DEFAULT` in `src/config.json`
+(plain Yosys ABC mapping, no timing script), which is correct, *smaller* (571k vs
+685k µm²) and *faster* (~3.5 ns) than the DELAY-4 result.
 
 ## 4. AI-tool usage
 

@@ -30,13 +30,15 @@ failed CTS. At 32 instr/SM the whole firmware suite fits — UART 22, SPI 25, I2
 USB CRC 28, USB NRZI 32 — and the design hardens at ~55%, a comfortable margin under
 the ~60% `PL_TARGET_DENSITY_PCT` the flow targets.
 
-## usb_crc is RTL-only
+## ASIC synthesis bug (usb_crc / ps2 / manchester) — FIXED
 
-The looped USB CRC-16 program passes on RTL (all 256 bytes verified) but synthesizes
-to an **infinite loop** on the gate-level netlist — the trace never reaches the `0xAA`
-marker, even at a 10 MHz clock. It is not a timing issue (a 10 MHz clock still fails)
-but a functional synthesis artifact specific to the CRC loop's `AND Y, STATUS` +
-`JMP 3`/`JMP 4` construct (the looped NRZI and I2C-target programs, which use
-`OUT` + `JMP 1`/`JMP 2`, pass on the gate-level netlist). `test_usb_crc` is therefore
-skipped in gate-level simulation (`GATE_LEVEL=1` in the Makefile) and verified at RTL
-only. USB CRC-16 is a stretch goal, not a core requirement.
+The looped USB CRC-16, PS/2, and Manchester programs originally passed on RTL but
+synthesized to incorrect logic on the gate-level netlist (CRC looped forever; PS/2 read
+all-zero; Manchester output a truncated wave). Root cause: the LibreFlow ASIC flow's
+default `DELAY 4` ABC strategy runs `ifraig -g -K 6` (functional reduction) plus
+`&syn2`/`&synch2`/`topo`/`stime`/`upsize`/`dnsize`, which corrupts the `AND Y, STATUS` +
+`JMP` loop construct in these byte/waveform-output loop shapes. The fix pins
+`SYNTH_STRATEGY` to `DEFAULT` in `src/config.json` (plain Yosys ABC mapping, no timing
+script). The DEFAULT netlist is correct — all 15 tests pass at gate level — and is
+*smaller* (571k vs 685k µm²) and *faster* (~3.5 ns) than the DELAY-4 result.
+`test_usb_crc`, `test_ps2`, and `test_manchester` are no longer skipped at gate level.
