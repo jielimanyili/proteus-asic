@@ -31,4 +31,11 @@ module tb ();
       .rst_n  (rst_n)
   );
 
+`ifdef SDF
+  // Post-layout timing: back-annotate the placed-and-routed SDF (cell + wire
+  // delays). Enable with `make GATES=yes SDF=1`; the SDF file is copied to
+  // this directory as tt_um_proteus.sdf by the Makefile.
+  initial $sdf_annotate("tt_um_proteus.sdf", user_project);
+`endif
+
 endmodule
