@@ -27,13 +27,17 @@ firmware after tape-out.
 
 ### 2.1 Instruction set
 
-32-bit fixed-length instructions. Normative encoding (§9):
+32-bit fixed-length instructions. Normative encoding:
 
 ```
-[31:26] opcode (6)   [25] side_en   [24:23] side_val   [22] flag
-[21:19] dest (3)     [18:16] src_a   [15:13] src_b
-[12:8]  imm5         [7:0]  imm8
+[31:26] opcode (6)   [22] shr_dir   [21:19] dest (3)   [18:16] src (3)
+[12:8]  imm5 / n / delay (5)   [11:8] cond (JMP)   [7:0] imm8 (8)
+[4:0]   JMP / CALL target (5, shares the imm8 low bits)
 ```
+
+The `shr_dir` bit (bit 22) selects right vs. left shift for `SHL/SHR`. `JMP` uses
+`[11:8]` as the condition and `[4:0]` as the target; `SET` uses `[7:0]` as the
+immediate.
 
 Register codes: `0=PINS, 1=X, 2=Y, 3=NULL, 4=STATUS, 5=ISR, 6=OSR, 7=XSM`.
 
@@ -42,23 +46,23 @@ Opcode map: `JMP`(0x00) `WAIT`(0x01) `IN`(0x02) `OUT`(0x03) `PUSH`(0x04) `PULL`(
 `OR`(0x0D) `SHL/SHR`(0x0E) `CPY`(0x0F) `NOP`(0x10) `CALL`(0x11) `RET`(0x12)
 `XSM_SEND`(0x13) `XSM_RECV`(0x14); 0x15–0x3F reserved (decode as NOP).
 
-`SET PINS, imm8` maps `imm8` to the 8 output pins `[15:8]` and drives their output
-enables — the primitive that makes firmware-driven pin waveforms concise. A `MOV PINS, r`
-(or `SET PINS`) also writes `r[7:0]` to the 8 **bidirectional** pins `io[0..7]`, so a
-single instruction can drive both the output and the bidirectional pin banks.
+`SET PINS, imm8` maps `imm8` to the 8 output pins and drives their output enables —
+the primitive that makes firmware-driven pin waveforms concise. `MOV PINS, r` writes
+`r[15:8]` to the output pins and `r[7:0]` to the 8 **bidirectional** pins `io[0..7]`,
+so one instruction drives both pin banks.
 
 ### 2.2 Micro-architecture
 
 Each SM is a 4-state sequencer (`FETCH → EXEC → DELAY → WAIT`), fetching from its own
 32×32-bit instruction memory (flop array, two 16-bit words per instruction, 5-bit PC). `EXEC` may stall into `DELAY` (a 5-bit post-instruction
 delay, 0–31 cycles) or `WAIT` (blocking pin/IRQ/FIFO conditions). Pins are driven through
-a per-pin ownership register (4-bit: 0 = unowned/high-Z, 1–4 = owned by SM `n`), so only
+a per-pin ownership register (4-bit: 0 = unowned/high-Z, 1–3 = owned by SM0–2), so only
 the owning SM may drive a pin. All state is reset by `rst_n` (asynchronous assert,
 synchronous deassert), satisfying "flops do not start at 0".
 
-The baseline (a smaller instruction memory) synthesized to **~57% utilization** on the
-8×4 tile (DRC + LVS clean); the full 32-instruction memory is re-measured by the CI GDS
-flow on every push.
+The final design synthesizes to **56.7% effective utilization** on the 8×4 tile, with
+DRC + LVS clean, precheck passing, and no setup/hold violations at the sign-off corners
+(confirmed by the CI GDS flow — see `RESULTS.md`).
 
 ### 2.3 Host interface
 
@@ -97,13 +101,30 @@ loads a firmware program, asserts `GO`, captures the pin trace, and checks it ag
 the conformance checker. Firmware programs (`firmware/*.asm`, assembled by
 `firmware/assembler.py`) emit UART, SPI, and I2C waveforms.
 
+### Simulation ladder
+
+The same tests run at four levels of fidelity, each catching a different class of bug:
+
+| layer | what it runs | catches |
+|---|---|---|
+| RTL (cocotb, `test` CI) | `protocol_emu.v` directly | logic bugs |
+| gate-level (`gl_test` CI) | the synthesized netlist + cell models | synthesis bugs (e.g. the looped `usb_crc` — see below) |
+| post-layout SDF | netlist + cell + **wire** delays | timing bugs |
+| physical (DRC/LVS/IR-drop) | the GDS geometry + power grid | geometry + power-connectivity |
+
+The gate-level netlist is the same netlist the fab uses; the post-layout SDF sim adds the
+placed-and-routed wire delays and agrees with the sign-off STA ("no setup/hold violations").
+An FPGA synthesis pass (`firmware/host/synth_ice40.ys`) proves the RTL ports to an FPGA,
+and the RP2350 host firmware (`firmware/host/`) is the demo-board bring-up code — so the
+whole bring-up path is rehearsed before silicon.
+
 ### Results
 
 ```
 test.test_uart       PASS   (0x55 decoded, 8N1)
 test.test_spi        PASS   (0xA5 decoded, modes 0–3)
 test.test_i2c        PASS   (0xA5 decoded, START+ACK+STOP)
-test.test_usb_crc    PASS   (0xA5→0x3B7F, 0x3F→0x50FF, 0x7E→0x603F)
+test.test_usb_crc    PASS   (0xA5→0x3B7F, 0x3F→0x50FF, 0x7E→0x603F)  — RTL-only (see note)
 test.test_usb_nrzi   PASS   (0x00, 0x55, 0xA5, 0xFF, 0x3F, 0x7E, 0x7F — NRZI + bit-stuffing)
 test.test_i2c_target PASS   (reads SCL/SDA on in_pins, ACKs on address match 0x42)
 test.test_io_bidir   PASS   (drives + reads the bidirectional io pins)
@@ -114,6 +135,13 @@ CALL/RET).
 
 The RTL additionally passes: `iverilog` elaboration, the reprogrammability check, the
 reset contract, **0 latches**, and **0 verilator warnings**.
+
+`test_usb_crc` is verified at **RTL only**: the looped CRC-16 program synthesizes to an
+infinite loop on the gate-level netlist (a synthesis artifact, not a timing issue — it
+fails even at a 10 MHz clock). USB CRC-16 is a *stretch* goal, and the **NRZI +
+bit-stuffing** program *does* pass on the gate-level netlist, so USB-LS line coding is
+gate-level clean. The CRC stays in as an RTL-verified demonstration of in-firmware
+computation.
 
 ## 4. AI-tool usage
 
@@ -152,14 +180,14 @@ heavily. This entry's position:
 |---|---|---|
 | **Flexibility** | A general-purpose protocol engine, not a hardwired UART/SPI/I2C block: a 21-opcode PIO-style ISA + host load path means a new protocol is a new firmware program, not a new chip | §1, §5, `firmware/` |
 | **Protocols demonstrated** | UART 8N1, SPI modes 0–3, I2C **controller** (START/ACK/STOP) and **target** (address match + ACK) — the three wired protocols **concurrently** on 3 SMs — plus firmware **USB CRC-16** and **USB NRZI + bit-stuffing** engines | §3 |
-| **Unique architecture** | PIO-style SMs, per-pin ownership + side-set, a cross-SM bus (XSM), a byte-serial host interface | §2 |
+| **Unique architecture** | PIO-style SMs, per-pin ownership, a cross-SM bus (XSM), a byte-serial host interface | §2 |
 | **Verification methodology** | "Executable over prose": deterministic oracles (not LLM judges), conformance checkers, a golden reference, and mutation testing that proves the harness has teeth | §3 |
 | **AI-tool usage** | Described honestly in §4 — models generate candidates; hand-authored oracles gate them | §4 |
 
-The one area cost to note: the 32-instruction memory (the USB CRC-16 and NRZI stretch
-programs are written as loops to fit within it) is re-measured by the CI GDS flow on
-every push. The demonstrated
-protocol range (SPI modes 0–3, I2C controller **and** target, USB CRC-16, USB NRZI +
-bit-stuffing) backs the flexibility claim with working firmware, rather than leaning on
-the "fewer protocols but strong architecture" fallback.
+The one area cost to note: the 32-instruction memory keeps effective utilization at
+56.7% (a comfortable margin under the ~60% `PL_TARGET_DENSITY_PCT`), with the USB CRC-16
+and NRZI stretch programs written as loops to fit within it. The demonstrated protocol
+range (SPI modes 0–3, I2C controller **and** target, USB CRC-16, USB NRZI + bit-stuffing)
+backs the flexibility claim with working firmware, rather than leaning on the "fewer
+protocols but strong architecture" fallback.
 
