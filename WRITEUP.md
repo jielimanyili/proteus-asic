@@ -23,6 +23,10 @@ a program into per-SM instruction memory through the host interface, then assert
 `GO` bit. Any protocol that fits the timing and I/O envelope can be implemented in
 firmware after tape-out.
 
+Verification is oracle-driven and runs from RTL down to the gate-level netlist (§3) —
+and that gate-level run caught a real synthesis-tool bug (now fixed), so every firmware
+program passes at gate level as well as RTL.
+
 ## 2. Architecture
 
 ### 2.1 Instruction set
@@ -127,6 +131,8 @@ test.test_i2c        PASS   (0xA5 decoded, START+ACK+STOP)
 test.test_usb_crc    PASS   (0xA5→0x3B7F, 0x3F→0x50FF, 0x7E→0x603F)
 test.test_usb_nrzi   PASS   (0x00, 0x55, 0xA5, 0xFF, 0x3F, 0x7E, 0x7F — NRZI + bit-stuffing)
 test.test_i2c_target PASS   (reads SCL/SDA on in_pins, ACKs on address match 0x42)
+test.test_ps2        PASS   (0x1C, 0x32, 0x55 scan codes, LSB-first + odd parity)
+test.test_manchester PASS   (0xA5, 0x55, 0x00, 0xFF — IEEE 802.3 Manchester TX)
 test.test_io_bidir   PASS   (drives + reads the bidirectional io pins)
 ```
 
@@ -181,9 +187,9 @@ heavily. This entry's position:
 | Criterion | Claim | Evidence |
 |---|---|---|
 | **Flexibility** | A general-purpose protocol engine, not a hardwired UART/SPI/I2C block: a 21-opcode PIO-style ISA + host load path means a new protocol is a new firmware program, not a new chip | §1, §5, `firmware/` |
-| **Protocols demonstrated** | UART 8N1, SPI modes 0–3, I2C **controller** (START/ACK/STOP) and **target** (address match + ACK) — the three wired protocols **concurrently** on 3 SMs — plus firmware **USB CRC-16** and **USB NRZI + bit-stuffing** engines | §3 |
+| **Protocols demonstrated** | UART 8N1, SPI modes 0–3, I2C **controller** (START/ACK/STOP) and **target** (address match + ACK) — the three wired protocols **concurrently** on 3 SMs — plus firmware **USB CRC-16**, **USB NRZI + bit-stuffing**, **PS/2 host**, and **Manchester (IEEE 802.3) TX** | §3 |
 | **Unique architecture** | PIO-style SMs, per-pin ownership, a cross-SM bus (XSM), a byte-serial host interface | §2 |
-| **Verification methodology** | "Executable over prose": deterministic oracles (not LLM judges), conformance checkers, a golden reference, and mutation testing that proves the harness has teeth | §3 |
+| **Verification methodology** | "Executable over prose": deterministic oracles (not LLM judges), conformance checkers, a golden reference, and mutation testing that proves the harness has teeth; gate-level sim then caught a real synthesis-tool bug (the DELAY-4 ABC pass), which was root-caused and fixed | §3 |
 | **AI-tool usage** | Described honestly in §4 — models generate candidates; hand-authored oracles gate them | §4 |
 
 The one area cost to note: the 32-instruction memory keeps effective utilization at
