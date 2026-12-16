@@ -1,0 +1,5 @@
+# FPGA synthesis proof: map tt_um_proteus to iCE40 LUTs/FFs.
+# This only proves synthesizability (no board pin constraints, no place & route).
+read_verilog -sv src/project.v src/protocol_emu.v
+synth_ice40 -top tt_um_proteus
+stat
