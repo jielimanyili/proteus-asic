@@ -78,6 +78,25 @@ Byte-serial control port. Pins (§2.3): `HI_DATA[7:0]=in_pins[7:0]`, `HI_CLK=io[
 [0xA5][cmd][len][payload...][checksum]
 ```
 
+### 2.4 A composition architecture
+
+What sets Proteus apart from a stock PIO-style sequencer is that it is built to
+**compose** protocols, not just emulate one at a time:
+
+- **Per-pin ownership is a global safety property.** A single 24-entry register decides
+  which SM (if any) may drive each of the 24 pins, and an SM cannot write a pin it does
+  not own. Three SMs can therefore run UART, SPI, and I2C concurrently with the guarantee
+  that no two SMs ever drive the same wire — wire contention is a compile-time
+  impossibility, not a runtime hazard.
+- **The cross-SM bus (XSM) + IRQ flags are the composition primitive.** `XSM_SEND` /
+  `XSM_RECV` broadcast a 16-bit word between SMs, and four global IRQ flags let one SM
+  signal another. That is what lets one SM sample a pin edge and gate *another* SM's
+  timing — a protocol can be built from cooperating SMs, not one monolithic program.
+
+The payoff is concrete: the same silicon runs UART + SPI + I2C **simultaneously** on three
+SMs, and the XSM/IRQ path is there to coordinate protocols too large or too bidirectional
+for a single 32-instruction SM.
+
 Commands: `0x01` write instruction memory (`sm pc w[7:0] w[15:8] w[23:16] w[31:24]`);
 `0x03` write pin ownership (`pin owner`); `0x06` set GO (`go[7:0]`).
 
@@ -190,7 +209,7 @@ heavily. This entry's position:
 |---|---|---|
 | **Flexibility** | A general-purpose protocol engine, not a hardwired UART/SPI/I2C block: a 21-opcode PIO-style ISA + host load path means a new protocol is a new firmware program, not a new chip | §1, §5, `firmware/` |
 | **Protocols demonstrated** | UART 8N1, SPI modes 0–3, I2C **controller** (START/ACK/STOP) and **target** (address match + ACK) — the three wired protocols **concurrently** on 3 SMs — plus firmware **USB CRC-16**, **USB NRZI + bit-stuffing**, **PS/2 host**, **Manchester (IEEE 802.3) TX**, **LIN master header** (break + sync + PID), and **1-Wire master** (reset + SKIP ROM + write) | §3 |
-| **Unique architecture** | PIO-style SMs, per-pin ownership, a cross-SM bus (XSM), a byte-serial host interface | §2 |
+| **Unique architecture** | A **composition architecture**: hard per-pin ownership (concurrent multi-protocol operation is safe by construction), a cross-SM bus (XSM) + IRQ flags for SM coordination, and a byte-serial host interface — demonstrated running UART + SPI + I2C simultaneously on 3 SMs | §2 |
 | **Verification methodology** | "Executable over prose": deterministic oracles (not LLM judges), conformance checkers, a golden reference, and mutation testing that proves the harness has teeth; gate-level sim then caught a real synthesis-tool bug (the DELAY-4 ABC pass), which was root-caused and fixed | §3 |
 | **AI-tool usage** | Described honestly in §4 — models generate candidates; hand-authored oracles gate them | §4 |
 
