@@ -4,6 +4,9 @@ test/results.xml
 test/*.fst
 test/*.vcd
 test/__pycache__/
+firmware/__pycache__/
+__pycache__/
+*.pyc
 
 # hardening / flow artifacts
 harden*.log

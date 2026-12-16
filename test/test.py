@@ -29,33 +29,33 @@ def spi_tx(byte, mode=0, delay=4):
     cpol = (mode >> 1) & 1
     cpha = mode & 1
     idle = cpol
-    prog = [_set(0, idle), _nop(delay)]                # idle: SCK=idle, MOSI=0
+    prog = [_set(0, idle), _nop(delay)]                 # idle: SCK=idle, MOSI=0
     prev = 0
-    for b in range(7, -1, -1):                         # MSB first
+    for b in range(7, -1, -1):                          # MSB first
         mosi = ((byte >> b) & 1) << 1
         if cpha == 0:
-            prog += [_set(0, mosi | idle), _nop(delay)]          # set MOSI (SCK idle)
-            prog += [_set(0, mosi | (1 - idle)), _nop(delay)]    # SCK toggle (leading, sample)
-            prog += [_set(0, mosi | idle), _nop(delay)]          # SCK back (trailing)
+            prog += [_set(0, mosi | idle)]              # set MOSI (SCK idle)
+            prog += [_set(0, mosi | (1 - idle))]        # SCK toggle (leading, sample)
+            prog += [_set(0, mosi | idle)]              # SCK back (trailing)
         else:
-            prog += [_set(0, prev | (1 - idle)), _nop(delay)]    # SCK toggle (leading)
-            prog += [_set(0, mosi | (1 - idle)), _nop(delay)]    # set MOSI (SCK held)
-            prog += [_set(0, mosi | idle), _nop(delay)]          # SCK back (trailing, sample)
+            prog += [_set(0, prev | (1 - idle))]        # SCK toggle (leading)
+            prog += [_set(0, mosi | (1 - idle))]        # set MOSI (SCK held)
+            prog += [_set(0, mosi | idle)]              # SCK back (trailing, sample)
         prev = mosi
     return prog
 
 def i2c_tx(byte, delay=4):
-    prog = [_set(0, 0x03), _nop(delay)]                # idle: SCL=1, SDA=1
-    prog += [_set(0, 0x01), _nop(delay)]               # START: SCL=1, SDA=0
-    for b in range(7, -1, -1):                         # MSB first
+    prog = [_set(0, 0x03), _nop(delay)]                 # idle: SCL=1, SDA=1
+    prog += [_set(0, 0x01), _nop(delay)]                # START: SCL=1, SDA=0
+    for b in range(7, -1, -1):                          # MSB first
         sda = ((byte >> b) & 1) << 1
-        prog += [_set(0, sda), _nop(delay)]                         # SCL=0, SDA=bit
-        prog += [_set(0, sda | 1), _nop(delay)]                     # SCL=1, SDA=bit
-    prog += [_set(0, 0x00), _nop(delay)]               # ACK: SCL=0, SDA=0
-    prog += [_set(0, 0x01), _nop(delay)]                            # SCL=1, SDA=0 (ACK)
-    prog += [_set(0, 0x00), _nop(delay)]               # STOP prelude
-    prog += [_set(0, 0x01), _nop(delay)]                            # SCL=1, SDA=0
-    prog += [_set(0, 0x03), _nop(delay)]                            # SDA rises while SCL high -> STOP
+        prog += [_set(0, sda)]                          # SCL=0, SDA=bit
+        prog += [_set(0, sda | 1)]                      # SCL=1, SDA=bit
+    prog += [_set(0, 0x00), _nop(delay)]                # ACK: SCL=0, SDA=0
+    prog += [_set(0, 0x01)]                             # SCL=1, SDA=0 (ACK)
+    prog += [_set(0, 0x00), _nop(delay)]                # STOP prelude
+    prog += [_set(0, 0x01)]                             # SCL=1, SDA=0
+    prog += [_set(0, 0x03)]                             # SDA rises while SCL high -> STOP
     return prog
 
 # --- host interface (ARCHITECTURE.md §5.1) ---
@@ -187,26 +187,28 @@ async def test_spi(dut):
         dut._log.info(f"SPI mode {mode} 0x{byte:02X} OK")
 
 def usb_crc(byte):
-    """USB CRC-16 (poly 0x8005 reflected -> 0xA001) of one byte; outputs 0xAA, lo, hi."""
-    PINS, X, Y, ISR, OSR = 0, 1, 2, 5, 6
+    """USB CRC-16 (poly 0x8005 reflected -> 0xA001) of one byte; outputs 0xAA, hi, lo. 28 instr."""
+    PINS, X, Y, STATUS, ISR, OSR = 0, 1, 2, 4, 5, 6
     def _op(o, d, s=0): return (o << 26) | ((d & 7) << 19) | ((s & 7) << 16)
     def _set(d, i): return (0x08 << 26) | ((d & 7) << 19) | (i & 0xFF)
     def _shr(d, n): return (0x0E << 26) | (1 << 22) | ((d & 7) << 19) | ((n & 0x1F) << 8)
     def _shl(d, n): return (0x0E << 26) | ((d & 7) << 19) | ((n & 0x1F) << 8)
-    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x3F)
+    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x1F)
     p = []
-    p += [_set(X, 0xFF), _set(Y, 0xFF), _shr(Y, 8), _op(0x0D, X, Y)]   # X=0xFFFF
-    p += [_set(ISR, 1), _shr(ISR, 8)]                                  # ISR=1
-    p += [_set(OSR, 0xA0), _set(Y, 1), _shr(Y, 8), _op(0x0D, OSR, Y)]  # OSR=0xA001
-    p += [_set(Y, byte), _shr(Y, 8)]                                   # Y=byte
-    p += [_op(0x0B, X, Y)]                                             # crc ^= byte
-    for _ in range(8):
-        p += [_op(0x06, Y, X), _op(0x0C, Y, ISR), _shr(X, 1)]          # Y=LSB; X>>=1
-        skip = len(p)
-        p += [_jmp(3, 0)]
-        p += [_op(0x0B, X, OSR)]
-        p[skip] = _jmp(3, len(p))
+    p += [_set(STATUS, 1), _shr(STATUS, 8)]                       # STATUS = 1
+    p += [_set(X, 0xFF), _set(Y, 0xFF), _shr(Y, 8), _op(0x0D, X, Y)]  # X = 0xFFFF
+    p += [_set(OSR, 0xA0), _set(Y, 1), _shr(Y, 8), _op(0x0D, OSR, Y)] # OSR = 0xA001
+    p += [_set(Y, byte), _shr(Y, 8)]                              # Y = byte
+    p += [_op(0x0B, X, Y)]                                        # crc ^= byte
+    p += [_set(ISR, 0x80), _shr(ISR, 8)]                          # ISR = 0x80 (8 iters)
+    loop = len(p)
+    p += [_op(0x06, Y, X), _op(0x0C, Y, STATUS), _shr(X, 1)]      # Y = LSB; X >>= 1
+    p += [_jmp(3, 0)]                                             # patched: skip XOR if Y==0
+    p += [_op(0x0B, X, OSR)]                                      # X ^= poly
+    p[len(p) - 2] = _jmp(3, len(p))
+    p += [_shr(ISR, 1), _op(0x06, Y, ISR), _jmp(4, loop)]         # counter; loop
     p += [_set(PINS, 0xAA), _op(0x06, PINS, X), _shl(X, 8), _op(0x06, PINS, X)]
+    p += [_jmp(0, len(p))]                                        # halt
     return p
 
 
@@ -254,19 +256,20 @@ async def test_i2c(dut):
 
 # --- USB NRZI + bit-stuffing (previously "resume-later", now landed) ---
 def usb_nrzi(byte):
-    """USB-LS NRZI + bit-stuffing, LSB-first, level on out_pins[0]. 40 instructions.
+    """USB-LS NRZI + bit-stuffing, LSB-first, level on out_pins[0]. 32 instructions.
 
     Registers: OSR=data+sentinel(bit 8), X=scratch, Y=level(bit 8), ISR=run-length
-    (shifted-1; 64 == 6 ones), STATUS=constant 1.
+    (shifted-1; 64 == 6 ones), STATUS=0x0100 (level-toggle XOR constant).
     """
     PINS, X, Y, STATUS, ISR, OSR = 0, 1, 2, 4, 5, 6
     def _set(d, i): return (0x08 << 26) | ((d & 7) << 19) | (i & 0xFF)
     def _mov(d, s): return (0x06 << 26) | ((d & 7) << 19) | ((s & 7) << 16)
     def _out(d, n): return (0x03 << 26) | ((d & 7) << 16) | ((n & 0x1F) << 8)
     def _or(d, s):  return (0x0D << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _xor(d, s): return (0x0B << 26) | ((d & 7) << 19) | ((s & 7) << 16)
     def _shl(d, n): return (0x0E << 26) | ((d & 7) << 19) | ((n & 0x1F) << 8)
     def _shr(d, n): return (0x0E << 26) | (1 << 22) | ((d & 7) << 19) | ((n & 0x1F) << 8)
-    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x3F)
+    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x1F)
 
     p, L = [], {}
     def emit(*ws):
@@ -277,55 +280,44 @@ def usb_nrzi(byte):
     def patch(n, w):
         p[L[n]] = w
 
-    emit(_set(Y, 1))
-    emit(_set(STATUS, 1), _shr(STATUS, 8))
-    emit(_mov(ISR, STATUS))
-    emit(_set(OSR, 1))
-    emit(_set(X, byte), _shr(X, 8))
-    emit(_or(OSR, X))
-    emit(_mov(PINS, Y))
+    emit(_set(Y, 1))                                    # Y = 0x0100: level = 1
+    emit(_set(STATUS, 1))                               # STATUS = 0x0100 (toggle)
+    emit(_set(ISR, 1), _shr(ISR, 8))                    # ISR = 1 (run length base)
+    emit(_set(OSR, 1))                                  # OSR = 0x0100 (sentinel in bit 8)
+    emit(_set(X, byte), _shr(X, 8))                     # X = byte
+    emit(_or(OSR, X))                                   # OSR = 0x0100 | byte
+    emit(_mov(PINS, Y))                                 # output idle/start level (1)
 
     label("loop")
-    emit(_mov(X, OSR), _shr(X, 1))
-    label("pchk"); emit(_jmp(1, 0))
-    emit(_out(X, 1))
-    label("pone"); emit(_jmp(2, 0))
-    emit(_mov(X, Y), _shr(X, 8))
-    label("ps0"); emit(_jmp(2, 0))
-    emit(_set(Y, 1))
-    label("pzr"); emit(_jmp(0, 0))
-    label("s0"); emit(_set(Y, 0))
-    label("zr"); emit(_mov(ISR, STATUS))
-    label("pout0"); emit(_jmp(0, 0))
+    emit(_mov(X, OSR), _shr(X, 1))                      # X = OSR >> 1
+    label("pchk"); emit(_jmp(1, 0))                     # if X == 0 (only sentinel) -> done
+    emit(_out(X, 1))                                    # X = LSB, OSR >>= 1
+    label("pone"); emit(_jmp(2, 0))                     # if bit == 1 -> one
+    emit(_xor(Y, STATUS))                               # bit == 0: toggle level
+    emit(_set(ISR, 1), _shr(ISR, 8))                    # reset run length
+    label("pout"); emit(_jmp(0, 0))                     # -> out
 
     label("one")
-    emit(_shl(ISR, 1), _mov(X, ISR), _shr(X, 6))
-    label("pstf"); emit(_jmp(2, 0))
-    label("pout1"); emit(_jmp(0, 0))
-    label("stuff")
-    emit(_mov(PINS, Y))
-    emit(_mov(X, Y), _shr(X, 8))
-    label("ps1"); emit(_jmp(2, 0))
-    emit(_set(Y, 1))
-    label("psd"); emit(_jmp(0, 0))
-    label("s1"); emit(_set(Y, 0))
-    label("sd"); emit(_mov(ISR, STATUS))
-    emit(_mov(PINS, Y))
-    label("ploop2"); emit(_jmp(0, 0))
+    emit(_shl(ISR, 1), _mov(X, ISR), _shr(X, 6))        # run <<= 1; X = 1 if run == 64
+    label("pstf"); emit(_jmp(2, 0))                     # if run == 64 (6 ones) -> stuff
+    label("pout1"); emit(_jmp(0, 0))                    # else -> out
 
-    label("out"); emit(_mov(PINS, Y))
-    label("ploop"); emit(_jmp(0, 0))
-    label("done"); emit(_jmp(0, 0))
+    label("stuff")
+    emit(_mov(PINS, Y))                                 # output the 6th 1 (no transition)
+    emit(_xor(Y, STATUS))                               # toggle level
+    emit(_set(ISR, 1), _shr(ISR, 8))                    # reset run length
+    emit(_mov(PINS, Y))                                 # output stuffed 0 (transition)
+    label("ploop2"); emit(_jmp(0, 0))                   # -> loop
+
+    label("out"); emit(_mov(PINS, Y))                   # output level
+    label("ploop"); emit(_jmp(0, 0))                    # -> loop
+    label("done"); emit(_jmp(0, 0))                     # halt
 
     patch("pchk", _jmp(1, L["done"]))
     patch("pone", _jmp(2, L["one"]))
-    patch("ps0", _jmp(2, L["s0"]))
-    patch("pzr", _jmp(0, L["zr"]))
-    patch("pout0", _jmp(0, L["out"]))
+    patch("pout", _jmp(0, L["out"]))
     patch("pstf", _jmp(2, L["stuff"]))
     patch("pout1", _jmp(0, L["out"]))
-    patch("ps1", _jmp(2, L["s1"]))
-    patch("psd", _jmp(0, L["sd"]))
     patch("ploop2", _jmp(0, L["loop"]))
     patch("ploop", _jmp(0, L["loop"]))
     patch("done", _jmp(0, L["done"]))

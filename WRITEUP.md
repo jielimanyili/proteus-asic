@@ -50,14 +50,14 @@ single instruction can drive both the output and the bidirectional pin banks.
 ### 2.2 Micro-architecture
 
 Each SM is a 4-state sequencer (`FETCH → EXEC → DELAY → WAIT`), fetching from its own
-64×32-bit instruction memory (flop array, two 16-bit words per instruction, 6-bit PC). `EXEC` may stall into `DELAY` (a 5-bit post-instruction
+32×32-bit instruction memory (flop array, two 16-bit words per instruction, 5-bit PC). `EXEC` may stall into `DELAY` (a 5-bit post-instruction
 delay, 0–31 cycles) or `WAIT` (blocking pin/IRQ/FIFO conditions). Pins are driven through
 a per-pin ownership register (4-bit: 0 = unowned/high-Z, 1–4 = owned by SM `n`), so only
 the owning SM may drive a pin. All state is reset by `rst_n` (asynchronous assert,
 synchronous deassert), satisfying "flops do not start at 0".
 
 The baseline (a smaller instruction memory) synthesized to **~57% utilization** on the
-8×4 tile (DRC + LVS clean); the full 128-instruction memory is re-measured by the CI GDS
+8×4 tile (DRC + LVS clean); the full 32-instruction memory is re-measured by the CI GDS
 flow on every push.
 
 ### 2.3 Host interface
@@ -156,8 +156,9 @@ heavily. This entry's position:
 | **Verification methodology** | "Executable over prose": deterministic oracles (not LLM judges), conformance checkers, a golden reference, and mutation testing that proves the harness has teeth | §3 |
 | **AI-tool usage** | Described honestly in §4 — models generate candidates; hand-authored oracles gate them | §4 |
 
-The one area cost to note: the 64-instruction memory (needed so the USB CRC-16 and NRZI
-stretch programs fit) is re-measured by the CI GDS flow on every push. The demonstrated
+The one area cost to note: the 32-instruction memory (the USB CRC-16 and NRZI stretch
+programs are written as loops to fit within it) is re-measured by the CI GDS flow on
+every push. The demonstrated
 protocol range (SPI modes 0–3, I2C controller **and** target, USB CRC-16, USB NRZI +
 bit-stuffing) backs the flexibility claim with working firmware, rather than leaning on
 the "fewer protocols but strong architecture" fallback.

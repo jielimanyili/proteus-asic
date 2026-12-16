@@ -31,11 +31,11 @@ def _sub(dst, src):
 
 
 def _jmp(cond, target):
-    return (0x00 << 26) | ((cond & 0xF) << 8) | (target & 0x3F)
+    return (0x00 << 26) | ((cond & 0xF) << 8) | (target & 0x1F)
 
 
 def _call(target):
-    return (0x11 << 26) | (target & 0x3F)
+    return (0x11 << 26) | (target & 0x1F)
 
 
 def _ret():
