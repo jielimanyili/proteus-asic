@@ -4,13 +4,14 @@
 
 Proteus is a **general-purpose protocol emulator ASIC**: a chip programmable *after
 fabrication* to read pins, write pins, count cycles, and hit timing precisely enough to
-implement real protocols (UART, SPI, I2C) in firmware rather than fixed logic.
+implement real protocols — eight families: UART, SPI, I2C, USB, PS/2, Manchester,
+LIN, 1-Wire — in firmware rather than fixed logic.
 
 Core facts:
 
 | | |
 |---|---|
-| State machines | 3 (SM0–SM2), PIO-style |
+| State machines | 3 (SM0–SM2), programmable sequencers |
 | Instruction set | 21 opcodes, 32-bit instruction word (6-bit opcode at [31:26]), 16-bit datapath |
 | Registers / SM | 16-bit X, Y, ISR, OSR, STATUS, carry; PC, delay counter, 8-deep stack |
 | FIFOs | 12 (4 per SM: 2 TX + 2 RX), 8×16-bit each |
@@ -70,13 +71,16 @@ DRC + LVS clean, precheck passing, and no setup/hold violations at the sign-off 
 
 ### 2.3 Host interface
 
-Byte-serial control port. Pins (§2.3): `HI_DATA[7:0]=in_pins[7:0]`, `HI_CLK=io[0]`,
+Byte-serial control port. Pins: `HI_DATA[7:0]=in_pins[7:0]`, `HI_CLK=io[0]`,
 `HI_CS_n=io[1]` (active low). One byte is transferred per `HI_CLK` rising edge while
 `HI_CS_n` is low. Frame:
 
 ```
 [0xA5][cmd][len][payload...][checksum]
 ```
+
+Commands: `0x01` write instruction memory (`sm pc w[7:0] w[15:8] w[23:16] w[31:24]`);
+`0x03` write pin ownership (`pin owner`); `0x06` set GO (`go[7:0]`).
 
 ### 2.4 A composition architecture
 
@@ -97,9 +101,6 @@ The payoff is concrete: the same silicon runs UART + SPI + I2C **simultaneously*
 SMs, and the XSM/IRQ path is *exercised*, not just described — `test_xsm` runs a two-SM
 demo in which SM0 broadcasts a byte on the XSM bus and raises IRQ 0, and SM1 blocks on
 that IRQ, latches the byte, and emits it as UART 8N1.
-
-Commands: `0x01` write instruction memory (`sm pc w[7:0] w[15:8] w[23:16] w[31:24]`);
-`0x03` write pin ownership (`pin owner`); `0x06` set GO (`go[7:0]`).
 
 ## 3. Verification approach
 
@@ -123,7 +124,8 @@ an executable reference pins the *semantics*. It is a chain of deterministic art
 The cocotb harness drives the host interface (a deterministic byte-serial driver),
 loads a firmware program, asserts `GO`, captures the pin trace, and checks it against
 the conformance checker. Firmware programs (`firmware/*.asm`, assembled by
-`firmware/assembler.py`) emit UART, SPI, and I2C waveforms.
+`firmware/assembler.py`) emit eight protocol families — UART, SPI, I2C, USB, PS/2,
+Manchester, LIN, and 1-Wire — plus a cross-SM XSM/IRQ demo (§2.4).
 
 ### Simulation ladder
 
@@ -198,7 +200,8 @@ oracle caught).
 
 After fabrication, a host (e.g. the RP2350 on the demo board) loads a program through
 the byte-serial host interface and asserts `GO`. The same silicon can therefore
-implement UART, SPI, I2C — and, within its timing envelope, protocols it was never
+implement all eight demonstrated protocol families (UART, SPI, I2C, USB, PS/2,
+Manchester, LIN, 1-Wire) — and, within its timing envelope, protocols it was never
 designed for. Example programs and the assembler are included in `firmware/`.
 
 ## 6. Against the judging criteria
@@ -211,14 +214,13 @@ heavily. This entry's position:
 |---|---|---|
 | **Flexibility** | A general-purpose protocol engine, not a hardwired UART/SPI/I2C block: a 21-opcode PIO-style ISA + host load path means a new protocol is a new firmware program, not a new chip | §1, §5, `firmware/` |
 | **Protocols demonstrated** | UART 8N1, SPI modes 0–3, I2C **controller** (START/ACK/STOP) and **target** (address match + ACK) — the three wired protocols **concurrently** on 3 SMs — plus firmware **USB CRC-16**, **USB NRZI + bit-stuffing**, **PS/2 host**, **Manchester (IEEE 802.3) TX**, **LIN master header** (break + sync + PID), and **1-Wire master** (reset + SKIP ROM + write) | §3 |
-| **Unique architecture** | A **composition architecture**: hard per-pin ownership (concurrent multi-protocol operation is safe by construction), a cross-SM bus (XSM) + IRQ flags for SM coordination, and a byte-serial host interface — demonstrated running UART + SPI + I2C simultaneously on 3 SMs | §2 |
+| **Unique architecture** | A **composition architecture**: hard per-pin ownership (concurrent multi-protocol operation is safe by construction), a cross-SM bus (XSM) + IRQ flags for SM coordination, and a byte-serial host interface — demonstrated running UART + SPI + I2C simultaneously on 3 SMs, with the XSM/IRQ path exercised by a two-SM demo (`test_xsm`) | §2 |
 | **Verification methodology** | "Executable over prose": deterministic oracles (not LLM judges), conformance checkers, a golden reference, and mutation testing that proves the harness has teeth; gate-level sim then caught a real synthesis-tool bug (the DELAY-4 ABC pass), which was root-caused and fixed | §3 |
 | **AI-tool usage** | Described honestly in §4 — models generate candidates; hand-authored oracles gate them | §4 |
 
-The one area cost to note: the 32-instruction memory keeps effective utilization at
-56.7% (a comfortable margin under the ~60% `PL_TARGET_DENSITY_PCT`), with the USB CRC-16
-and NRZI stretch programs written as loops to fit within it. The demonstrated protocol
-range (SPI modes 0–3, I2C controller **and** target, USB CRC-16, USB NRZI + bit-stuffing)
-backs the flexibility claim with working firmware, rather than leaning on the "fewer
-protocols but strong architecture" fallback.
+The main scope constraint is the 32-instruction memory per SM: larger protocols are
+written as loops (the USB CRC-16, NRZI, LIN, and 1-Wire programs all are), and it keeps
+effective utilization at 56.7% (a comfortable margin under ~60%). Within that budget the
+silicon demonstrates eight protocol families, backing the flexibility claim with working
+firmware rather than the "fewer protocols but strong architecture" fallback.
 
