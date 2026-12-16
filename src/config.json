@@ -1,7 +1,7 @@
 {
   "//": "!!!!! DO NOT CHANGE ANYTHING BELOW THIS POINT !!!!!",
-  "_synth_strategy_note": "Use default Yosys ABC mapping (no DELAY-4 timing script): the DELAY-4 strategy's ifraig/-g/-K 6 pass corrupts the looped byte/waveform-output firmware (CRC-16, PS/2, Manchester) at gate level.",
-  "SYNTH_STRATEGY": "DEFAULT",
+  "_synth_strategy_note": "Use AREA 3 (ORFS area script): DELAY 4's ifraig/-g/-K 6 pass corrupts the looped byte/waveform-output firmware (CRC-16, PS/2, Manchester), while DEFAULT has no gate sizing (topo/stime/upsize/dnsize) so it fails setup/hold at 60 MHz. AREA 3 does the timing sizing without the corrupting ifraig.",
+  "SYNTH_STRATEGY": "AREA 3",
   "PL_TARGET_DENSITY_PCT": 60,
   "CLOCK_PERIOD": 16.667,
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
