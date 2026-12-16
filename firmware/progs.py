@@ -265,6 +265,64 @@ def i2c_tx(byte: int, delay: int = 4) -> list[int]:
     return prog
 
 
+def manchester(byte: int) -> list[int]:
+    """Manchester (IEEE 802.3) TX of one byte, LSB-first, on out_pins[0].
+
+    bit 1 -> low->high (0,1); bit 0 -> high->low (1,0). Two symbols per bit. The loop
+    is the NRZI-style OSR-sentinel + ``OUT`` shape (which provably passes gate-level
+    synthesis). 20 instructions. The ``_make_manchester_checker`` reference is in
+    loop_core.conformance.
+    """
+    PINS, X, Y, OSR = 0, 1, 2, 6
+
+    def _set(d, i): return (0x08 << 26) | ((d & 7) << 19) | (i & 0xFF)
+    def _mov(d, s): return (0x06 << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _or(d, s):  return (0x0D << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _shr(d, n): return (0x0E << 26) | (1 << 22) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _out(d, n): return (0x03 << 26) | ((d & 7) << 16) | ((n & 0x1F) << 8)
+    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x1F)
+
+    p: list[int] = []
+    labels: dict[str, int] = {}
+
+    def emit(*ws: int) -> None:
+        for w in ws:
+            p.append(w)
+
+    def label(name: str) -> None:
+        labels[name] = len(p)
+
+    def patch(name: str, w: int) -> None:
+        p[labels[name]] = w
+
+    emit(_set(OSR, 1))                                 # OSR = 0x0100 (sentinel)
+    emit(_set(X, byte), _shr(X, 8))                    # X = byte
+    emit(_or(OSR, X))                                  # OSR = 0x0100 | byte
+
+    label("loop")
+    emit(_mov(X, OSR), _shr(X, 1))                     # X = OSR >> 1
+    label("pchk"); emit(_jmp(1, 0))                    # if X == 0 -> done
+    emit(_out(X, 1))                                   # X = LSB, OSR >>= 1
+    label("pone"); emit(_jmp(2, 0))                    # if X != 0 (bit 1) -> one
+    # bit 0: high->low
+    emit(_set(Y, 1), _mov(PINS, Y))                    # output 1
+    emit(_set(Y, 0), _mov(PINS, Y))                    # output 0
+    label("ploop0"); emit(_jmp(0, 0))                  # -> loop
+    # bit 1: low->high
+    label("one")
+    emit(_set(Y, 0), _mov(PINS, Y))                    # output 0
+    emit(_set(Y, 1), _mov(PINS, Y))                    # output 1
+    label("ploop1"); emit(_jmp(0, 0))                  # -> loop
+    label("done"); emit(_jmp(0, 0))                    # halt
+
+    patch("pchk", _jmp(1, labels["done"]))
+    patch("pone", _jmp(2, labels["one"]))
+    patch("ploop0", _jmp(0, labels["loop"]))
+    patch("ploop1", _jmp(0, labels["loop"]))
+    patch("done", _jmp(0, labels["done"]))
+    return p
+
+
 def ps2_host() -> list[int]:
     """PS/2 host (receive): read an 11-bit keyboard frame — start (0), 8 data bits
     LSB-first, odd parity, stop (1) — on CLK=in_pins[0], DATA=in_pins[1], and drive the

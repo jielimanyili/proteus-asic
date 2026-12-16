@@ -661,3 +661,80 @@ async def test_ps2(dut):
         assert got == want, f"PS/2 {code:#04x}: got {got:#04x} want {want:#04x}"
         dut._log.info(f"PS/2 {code:#04x} OK")
 
+
+# --- Manchester (IEEE 802.3) TX ---
+def manchester(byte):
+    """Manchester (IEEE 802.3) TX, LSB-first. bit 1=[0,1] (low->high), bit 0=[1,0]
+    (high->low). NRZI-style OSR-sentinel loop. 20 instructions."""
+    PINS, X, Y, OSR = 0, 1, 2, 6
+    def _set(d, i): return (0x08 << 26) | ((d & 7) << 19) | (i & 0xFF)
+    def _mov(d, s): return (0x06 << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _or(d, s):  return (0x0D << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _shr(d, n): return (0x0E << 26) | (1 << 22) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _out(d, n): return (0x03 << 26) | ((d & 7) << 16) | ((n & 0x1F) << 8)
+    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x1F)
+
+    p, L = [], {}
+    def emit(*ws):
+        for w in ws:
+            p.append(w)
+    def label(n):
+        L[n] = len(p)
+    def patch(n, w):
+        p[L[n]] = w
+
+    emit(_set(OSR, 1))
+    emit(_set(X, byte), _shr(X, 8))
+    emit(_or(OSR, X))
+
+    label("loop")
+    emit(_mov(X, OSR), _shr(X, 1))
+    label("pchk"); emit(_jmp(1, 0))
+    emit(_out(X, 1))
+    label("pone"); emit(_jmp(2, 0))
+    emit(_set(Y, 1), _mov(PINS, Y))
+    emit(_set(Y, 0), _mov(PINS, Y))
+    label("ploop0"); emit(_jmp(0, 0))
+    label("one")
+    emit(_set(Y, 0), _mov(PINS, Y))
+    emit(_set(Y, 1), _mov(PINS, Y))
+    label("ploop1"); emit(_jmp(0, 0))
+    label("done"); emit(_jmp(0, 0))
+
+    patch("pchk", _jmp(1, L["done"]))
+    patch("pone", _jmp(2, L["one"]))
+    patch("ploop0", _jmp(0, L["loop"]))
+    patch("ploop1", _jmp(0, L["loop"]))
+    patch("done", _jmp(0, L["done"]))
+    return p
+
+
+def _manchester_ref(bits):
+    wave = []
+    for b in bits:
+        wave += [0, 1] if b == 1 else [1, 0]
+    return wave
+
+
+@cocotb.test(skip=GATE_LEVEL)
+async def test_manchester(dut):
+    await _setup(dut)
+    for byte in (0xA5, 0x55, 0x00, 0xFF):
+        bits = [(byte >> i) & 1 for i in range(8)]
+        want = _manchester_ref(bits)
+        prog = manchester(byte)
+        wave = _emulate_nrzi(prog)
+        assert wave == want, f"manchester firmware wave mismatch 0x{byte:02X}: {wave} != {want}"
+        await _reset(dut)
+        await _load(dut, prog)
+        trace = await _capture(dut)
+        levels = [v & 1 for v in trace]
+        got = _nrzi_distinct(levels)
+        want_distinct = _nrzi_distinct(want)
+        # the reference transition sequence is a contiguous sublist of the RTL's
+        # (the RTL also has a reset/setup preamble + halt tail, all collapsed 0s)
+        n = len(want_distinct)
+        assert any(got[i:i + n] == want_distinct for i in range(len(got) - n + 1)), \
+            f"manchester 0x{byte:02X}: {want_distinct} not in {got}"
+        dut._log.info(f"manchester 0x{byte:02X} OK")
+
