@@ -1,0 +1,14 @@
+strash
+scorr
+ifraig
+retime
+strash
+dch
+map
+buffer -c -N 10
+topo
+stime -c
+upsize -c
+dnsize -c
+stime -p
+print_stats -m

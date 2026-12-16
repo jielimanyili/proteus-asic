@@ -172,11 +172,12 @@ pass at **gate level** too. These three byte/waveform-output loop shapes origina
 synthesized to incorrect logic (the CRC looped forever; PS/2 read all-zero; Manchester
 output a truncated wave) because the ASIC flow's default `DELAY 4` ABC strategy ran
 `ifraig -g -K 6` (functional reduction), which corrupted their `AND Y, STATUS` + `JMP`
-loop construct. The fix pins `SYNTH_STRATEGY` to `AREA 3` in `src/config.json` — the
-ORFS area script, which runs the `topo`/`stime`/`upsize`/`dnsize` gate-sizing pass for
-timing but omits DELAY-4's corrupting `ifraig -g -K 6`. AREA 3 is functionally correct
-(18/18 gate-level) and meets timing (~3.8 ns pre-PnR); `DEFAULT` alone was correct but
-failed setup/hold at 60 MHz because it lacks that sizing pass.
+loop construct. The fix is a custom ABC script (`src/DEFAULT_SIZING.abc`) that keeps the
+safe `strash`/`scorr`/`ifraig`/`retime`/`map` reduction but adds the `buffer`/`topo`/
+`stime`/`upsize`/`dnsize` gate-sizing pass. It is functionally correct (18/18 gate-level),
+meets timing (~3.9 ns pre-PnR), and stays compact (653k area); `DEFAULT` alone was correct
+but failed setup/hold at 60 MHz (no sizing), and AREA 3 was correct but too large to place
+(no functional reduction).
 
 ## 4. AI-tool usage
 
