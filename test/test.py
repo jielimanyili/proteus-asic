@@ -737,3 +737,106 @@ async def test_manchester(dut):
             f"manchester 0x{byte:02X}: {want_distinct} not in {got}"
         dut._log.info(f"manchester 0x{byte:02X} OK")
 
+
+def lin_pid(id6):
+    """LIN PID: 6-bit ID + P0/P1 parity (P0 = ID0^ID1^ID2^ID4, P1 = ~(ID1^ID3^ID4^ID5))."""
+    i = id6 & 0x3F
+    p0 = ((i >> 0) ^ (i >> 1) ^ (i >> 2) ^ (i >> 4)) & 1
+    p1 = 1 - (((i >> 1) ^ (i >> 3) ^ (i >> 4) ^ (i >> 5)) & 1)
+    return i | (p0 << 6) | (p1 << 7)
+
+
+def lin_header(id6, delay=4):
+    """LIN master header on out_pins[0]: break (13+ dominant bit-times) + delimiter
+    (1 recessive) + sync (0x55) + PID, each byte sent as UART 8N1 (LSB-first).
+
+    The two bytes are framed into the OSR as 10-bit values ((1<<9)|(byte<<1), i.e.
+    start 0 + 8 data + stop 1) and shifted out LSB-first by a uniform bit loop, so a
+    fixed-bit-period decoder recovers them. 30 instructions.
+    """
+    PINS, X, Y, STATUS, ISR, OSR = 0, 1, 2, 4, 5, 6
+    def _set(d, i): return (0x08 << 26) | ((d & 7) << 19) | (i & 0xFF)
+    def _nop(d=0): return (0x10 << 26) | ((d & 0x1F) << 8)
+    def _mov(d, s): return (0x06 << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _or(d, s): return (0x0D << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _shl(d, n): return (0x0E << 26) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _shr(d, n): return (0x0E << 26) | (1 << 22) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _out(d, n): return (0x03 << 26) | ((d & 7) << 16) | ((n & 0x1F) << 8)
+    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x1F)
+    pid = lin_pid(id6)
+    fs = (1 << 9) | (0x55 << 1)           # framed sync (0 + 0x55 data + 1)
+    fp = (1 << 9) | ((pid & 0xFF) << 1)   # framed PID
+    def load16(v):
+        return [_set(OSR, v & 0xFF), _shr(OSR, 8), _set(STATUS, (v >> 8) & 0xFF), _or(OSR, STATUS)]
+    p = []
+    p += [_set(PINS, 0)]                              # break (13+ dominant bit-times)
+    p += [_set(X, 0x08)]                              # X = 0x0800 (break counter)
+    break_loop = len(p)
+    p += [_nop(31), _shr(X, 1), _jmp(2, break_loop)]
+    p += [_set(PINS, 1), _nop(delay)]                 # delimiter
+    p += load16(fs)
+    p += [_set(X, 2), _shr(X, 8)]        # byte counter X = 2
+    byte_loop = len(p)
+    p += [_set(ISR, 0x02)]               # bit counter ISR = 0x0200 (10 bits)
+    bit_loop = len(p)
+    p += [_out(Y, 1), _shl(Y, 8), _mov(PINS, Y), _nop(delay)]
+    p += [_shr(ISR, 1), _mov(Y, ISR), _jmp(4, bit_loop)]
+    p += [_shr(X, 1)]
+    pdone = len(p)
+    p += [_jmp(1, 0)]                    # patched -> done
+    p += load16(fp)
+    p += [_jmp(0, byte_loop)]
+    done = len(p)
+    p += [_jmp(0, done)]
+    p[pdone] = _jmp(1, done)
+    return p
+
+
+def _lin_check(trace, id6):
+    """Decode the LIN header (sync + PID) + report the bit period + break length.
+
+    Each byte is decoded from its *own* start bit (a 1->0 edge), so the non-data
+    gap between the sync and PID frames (the byte-loop overhead) doesn't matter.
+    """
+    line = [v & 1 for v in trace]
+    n = len(line)
+    s0 = next((i for i in range(1, n) if line[i - 1] == 1 and line[i] == 0), None)
+    assert s0 is not None, "no sync start bit (no 1->0 transition)"
+    bp = 0
+    while s0 + bp < n and line[s0 + bp] == 0:
+        bp += 1
+    assert bp >= 1, "invalid bit period"
+    def decode(start):
+        def bit(i):
+            return line[start + i * bp + bp // 2]
+        assert bit(0) == 0, "start bit not low"
+        byte = 0
+        for b in range(8):
+            byte |= bit(1 + b) << b
+        assert bit(9) == 1, "stop bit not high"
+        return byte
+    sync = decode(s0)
+    s1 = next((i for i in range(s0 + 9 * bp, n) if line[i - 1] == 1 and line[i] == 0), None)
+    assert s1 is not None, "no pid start bit"
+    pid = decode(s1)
+    # break length = leading 0s before the delimiter (the 1s just before s0)
+    d = s0 - 1
+    while d >= 0 and line[d] == 1:
+        d -= 1
+    break_len = d + 1
+    return sync, pid, bp, break_len
+
+
+@cocotb.test()
+async def test_lin(dut):
+    await _setup(dut)
+    for id6 in (0x0C, 0x2A):
+        pid_want = lin_pid(id6)
+        await _reset(dut)
+        await _load(dut, lin_header(id6, delay=4))
+        sync, pid, bp, brk = _lin_check(await _capture(dut), id6)
+        assert sync == 0x55, f"LIN sync {sync:#04x} != 0x55"
+        assert pid == pid_want, f"LIN pid {pid:#04x} != {pid_want:#04x}"
+        assert brk >= 13 * bp, f"LIN break {brk} cycles < 13*{bp}"
+        dut._log.info(f"LIN id={id6:#04x} pid={pid:#04x} OK (bp={bp}, break={brk})")
+

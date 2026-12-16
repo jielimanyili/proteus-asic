@@ -386,3 +386,64 @@ def ps2_host() -> list[int]:
     patch("halt", _jmp(0, labels["halt"]))
     p[0] = _jmp(0, labels["main"])
     return p
+
+
+def lin_pid(id6: int) -> int:
+    """LIN PID: 6-bit ID + P0/P1 parity (P0 = ID0^ID1^ID2^ID4, P1 = ~(ID1^ID3^ID4^ID5))."""
+    i = id6 & 0x3F
+    p0 = ((i >> 0) ^ (i >> 1) ^ (i >> 2) ^ (i >> 4)) & 1
+    p1 = 1 - (((i >> 1) ^ (i >> 3) ^ (i >> 4) ^ (i >> 5)) & 1)
+    return i | (p0 << 6) | (p1 << 7)
+
+
+def lin_header(id6: int, delay: int = 4) -> list[int]:
+    """LIN master header on out_pins[0]: break (13+ dominant bit-times) + delimiter
+    (1 recessive) + sync (0x55) + PID, each byte sent as UART 8N1 (LSB-first).
+
+    The two bytes are *framed* into the OSR as 10-bit values (``(1<<9)|(byte<<1)``,
+    i.e. start 0 + 8 data + stop 1) and shifted out LSB-first by a uniform
+    7-instruction bit loop, so every bit (start/data/stop) has the same period — which
+    is what lets a fixed-bit-period UART decoder recover them. 30 instructions. The
+    ``_make_lin_checker`` reference is in loop_core.conformance.
+    """
+    PINS, X, Y, STATUS, ISR, OSR = 0, 1, 2, 4, 5, 6
+
+    def _set(d, i): return (0x08 << 26) | ((d & 7) << 19) | (i & 0xFF)
+    def _nop(d=0): return (0x10 << 26) | ((d & 0x1F) << 8)
+    def _mov(d, s): return (0x06 << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _or(d, s): return (0x0D << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _shl(d, n): return (0x0E << 26) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _shr(d, n): return (0x0E << 26) | (1 << 22) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _out(d, n): return (0x03 << 26) | ((d & 7) << 16) | ((n & 0x1F) << 8)
+    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x1F)
+
+    pid = lin_pid(id6)
+    fs = (1 << 9) | (0x55 << 1)           # framed sync (0 + 0x55 data + 1)
+    fp = (1 << 9) | ((pid & 0xFF) << 1)   # framed PID
+
+    def load16(v):
+        return [_set(OSR, v & 0xFF), _shr(OSR, 8), _set(STATUS, (v >> 8) & 0xFF), _or(OSR, STATUS)]
+
+    p: list[int] = []
+    # break: >= 13 dominant bit-times via a shifted-sentinel counter loop (~562 cycles)
+    p += [_set(PINS, 0)]
+    p += [_set(X, 0x08)]                  # X = 0x0800 (break counter, 12 iterations)
+    break_loop = len(p)
+    p += [_nop(31), _shr(X, 1), _jmp(2, break_loop)]
+    p += [_set(PINS, 1), _nop(delay)]     # delimiter
+    p += load16(fs)
+    p += [_set(X, 2), _shr(X, 8)]         # byte counter X = 2
+    byte_loop = len(p)
+    p += [_set(ISR, 0x02)]                # bit counter ISR = 0x0200 (10 bits)
+    bit_loop = len(p)
+    p += [_out(Y, 1), _shl(Y, 8), _mov(PINS, Y), _nop(delay)]
+    p += [_shr(ISR, 1), _mov(Y, ISR), _jmp(4, bit_loop)]
+    p += [_shr(X, 1)]
+    pdone = len(p)
+    p += [_jmp(1, 0)]                     # patched -> done
+    p += load16(fp)
+    p += [_jmp(0, byte_loop)]
+    done = len(p)
+    p += [_jmp(0, done)]
+    p[pdone] = _jmp(1, done)
+    return p

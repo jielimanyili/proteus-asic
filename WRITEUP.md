@@ -133,6 +133,7 @@ test.test_usb_nrzi   PASS   (0x00, 0x55, 0xA5, 0xFF, 0x3F, 0x7E, 0x7F — NRZI +
 test.test_i2c_target PASS   (reads SCL/SDA on in_pins, ACKs on address match 0x42)
 test.test_ps2        PASS   (0x1C, 0x32, 0x55 scan codes, LSB-first + odd parity)
 test.test_manchester PASS   (0xA5, 0x55, 0x00, 0xFF — IEEE 802.3 Manchester TX)
+test.test_lin        PASS   (break + 0x55 sync + PID 0x4C/0x6A — LIN master header)
 test.test_io_bidir   PASS   (drives + reads the bidirectional io pins)
 ```
 
@@ -187,7 +188,7 @@ heavily. This entry's position:
 | Criterion | Claim | Evidence |
 |---|---|---|
 | **Flexibility** | A general-purpose protocol engine, not a hardwired UART/SPI/I2C block: a 21-opcode PIO-style ISA + host load path means a new protocol is a new firmware program, not a new chip | §1, §5, `firmware/` |
-| **Protocols demonstrated** | UART 8N1, SPI modes 0–3, I2C **controller** (START/ACK/STOP) and **target** (address match + ACK) — the three wired protocols **concurrently** on 3 SMs — plus firmware **USB CRC-16**, **USB NRZI + bit-stuffing**, **PS/2 host**, and **Manchester (IEEE 802.3) TX** | §3 |
+| **Protocols demonstrated** | UART 8N1, SPI modes 0–3, I2C **controller** (START/ACK/STOP) and **target** (address match + ACK) — the three wired protocols **concurrently** on 3 SMs — plus firmware **USB CRC-16**, **USB NRZI + bit-stuffing**, **PS/2 host**, **Manchester (IEEE 802.3) TX**, and **LIN master header** (break + sync + PID) | §3 |
 | **Unique architecture** | PIO-style SMs, per-pin ownership, a cross-SM bus (XSM), a byte-serial host interface | §2 |
 | **Verification methodology** | "Executable over prose": deterministic oracles (not LLM judges), conformance checkers, a golden reference, and mutation testing that proves the harness has teeth; gate-level sim then caught a real synthesis-tool bug (the DELAY-4 ABC pass), which was root-caused and fixed | §3 |
 | **AI-tool usage** | Described honestly in §4 — models generate candidates; hand-authored oracles gate them | §4 |
