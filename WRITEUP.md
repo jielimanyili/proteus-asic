@@ -240,3 +240,32 @@ effective utilization at 56.7% (a comfortable margin under ~60%). Within that bu
 silicon demonstrates eight protocol families, backing the flexibility claim with working
 firmware rather than the "fewer protocols but strong architecture" fallback.
 
+## 7. What we learned
+
+Things we'd tell a team doing this again:
+
+- **Gate-level simulation is not optional.** The DELAY-4 bug passed RTL, lint, and FPGA
+  synthesis, and only surfaced at gate level. That is the single biggest verification
+  lesson, and it's exactly the failure class the challenge's sign-off guidance calls out.
+
+- **Synthesis strategy is a three-way coupling, not a menu.** Timing, area, and routability
+  are not independent knobs — the `ifraig`/`&syn2`/`&synch2` resynthesis that corrupts the
+  loop is the same pass that gives DELAY 4 its closure. We tried `DEFAULT`, `AREA 3`, and
+  two custom scripts before concluding that "correct + fast + small" doesn't exist in this
+  corner of the space.
+
+- **Two bit-level details shaped every firmware program.** `SET PINS, imm8` drives the
+  output pins directly, but a register value reaches the pins only as `r[15:8]` (via
+  `MOV PINS, r`), so a data-dependent bit costs three instructions (`OUT` + `SHL` + `MOV`).
+  And each instruction is 5 cycles (FETCH×4 + EXEC) before its post-instruction delay, so
+  bit periods are derived from instruction counts rather than assumed.
+
+- **A miss worth recording.** We first blamed an RTL width-mismatch lint warning
+  (`COND expects 32 bits`) for the gate-level corruption; it was a harmless lint issue, and
+  the real cause was the tool's functional-reduction pass. Lesson: bisect the tool, not
+  just the RTL.
+
+- **32 instructions per SM is real discipline.** It forced the sentinel-bit loop bounds,
+  the OSR-packing tricks, and the unroll-vs-loop decisions that shape `firmware/` — every
+  stretch program is a loop, not unrolled code.
+
