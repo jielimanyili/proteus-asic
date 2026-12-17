@@ -1,6 +1,6 @@
 {
   "//": "!!!!! DO NOT CHANGE ANYTHING BELOW THIS POINT !!!!!",
-  "_synth_strategy_note": "Custom ABC script (src/DEFAULT_SIZING.abc): DELAY 4's &syn2/&if -g -K 6 resynthesis corrupts the looped firmware; the stock strategies are too slow (DELAY 0-3, no gate sizing) or too large to place (AREA 3, no functional reduction). This script keeps the safe strash/scorr/ifraig/retime/map reduction and adds buffer/topo/stime/upsize/dnsize sizing: 653k area, ~3.9 ns, 18/18 gate-level.",
+  "_synth_strategy_note": "Custom ABC script (src/DEFAULT_SIZING.abc): DELAY 4's &syn2/&if -g -K 6 resynthesis corrupts the looped firmware; the stock strategies are too slow (DELAY 0-3) or too large to place (AREA 3). This script keeps the safe strash/scorr/ifraig reduction and adds buffer(-N 40)/topo/stime/upsize/dnsize sizing: 641k area, ~3.9 ns, 18/18 gate-level.",
   "SYNTH_STRATEGY": "DEFAULT",
   "SYNTH_ABC_STRATEGY_SCRIPT": "src/DEFAULT_SIZING.abc",
   "PL_TARGET_DENSITY_PCT": 60,

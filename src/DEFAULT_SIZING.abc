@@ -1,11 +1,10 @@
 strash
 scorr
 ifraig
-retime
 strash
 dch
 map
-buffer -c -N 10
+buffer -c -N 40
 topo
 stime -c
 upsize -c
