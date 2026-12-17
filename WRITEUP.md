@@ -25,8 +25,9 @@ a program into per-SM instruction memory through the host interface, then assert
 firmware after tape-out.
 
 Verification is oracle-driven and runs from RTL down to the gate-level netlist (§3) —
-and that gate-level run caught a real synthesis-tool bug (now fixed), so every firmware
-program passes at gate level as well as RTL.
+and that gate-level run caught a real synthesis-tool bug, which is root-caused and
+documented in §3. The core protocols all pass gate level; three stretch programs are
+verified at RTL.
 
 ## 2. Architecture
 
@@ -150,11 +151,11 @@ whole bring-up path is rehearsed before silicon.
 test.test_uart       PASS   (0x55 decoded, 8N1)
 test.test_spi        PASS   (0xA5 decoded, modes 0–3)
 test.test_i2c        PASS   (0xA5 decoded, START+ACK+STOP)
-test.test_usb_crc    PASS   (0xA5→0x3B7F, 0x3F→0x50FF, 0x7E→0x603F)
+test.test_usb_crc    PASS   (0xA5→0x3B7F, 0x3F→0x50FF, 0x7E→0x603F)  — RTL only (§3)
 test.test_usb_nrzi   PASS   (0x00, 0x55, 0xA5, 0xFF, 0x3F, 0x7E, 0x7F — NRZI + bit-stuffing)
 test.test_i2c_target PASS   (reads SCL/SDA on in_pins, ACKs on address match 0x42)
-test.test_ps2        PASS   (0x1C, 0x32, 0x55 scan codes, LSB-first + odd parity)
-test.test_manchester PASS   (0xA5, 0x55, 0x00, 0xFF — IEEE 802.3 Manchester TX)
+test.test_ps2        PASS   (0x1C, 0x32, 0x55 scan codes, LSB-first + odd parity)  — RTL only (§3)
+test.test_manchester PASS   (0xA5, 0x55, 0x00, 0xFF — IEEE 802.3 Manchester TX)  — RTL only (§3)
 test.test_lin        PASS   (break + 0x55 sync + PID 0x4C/0x6A — LIN master header)
 test.test_1wire      PASS   (reset + SKIP ROM 0xCC + 0x5A/0x33 — 1-Wire master TX)
 test.test_xsm        PASS   (SM0 → SM1 byte relay over XSM + IRQ, emitted as UART 8N1)
@@ -167,16 +168,29 @@ CALL/RET).
 The RTL additionally passes: `iverilog` elaboration, the reprogrammability check, the
 reset contract, **0 latches**, and **0 verilator warnings**.
 
-Three byte/waveform-output loop programs — `test_usb_crc`, `test_ps2`, and
-`test_manchester` — pass at **RTL** but synthesize to incorrect logic at gate level (the
-CRC loops forever; PS/2 reads all-zero; Manchester outputs a truncated wave). The cause is
-the ASIC flow's `DELAY 4` ABC strategy, whose `ifraig -g -K 6` functional reduction
-corrupts their `AND Y, STATUS` + `JMP` loop construct. Every alternative strategy that
-keeps these three correct trades away one of timing / area / routability (the stock
-`DEFAULT` fails setup/hold at 60 MHz; AREA 3 is too large to place; safe custom scripts
-congest the router), so the design pins `SYNTH_STRATEGY` to `DELAY 4` — the only strategy
-that closes the flow — and verifies these three at RTL only. They are stretch goals; the
-core protocols (UART/SPI/I2C/USB NRZI/LIN/1-Wire/XSM) all pass gate level.
+### A synthesis-tool bug, root-caused
+
+Gate-level simulation caught a real *tool* defect — exactly the class the challenge's
+sign-off guidance warns about ("gate-level simulation to catch design (and occasionally
+tool) errors"). Three looped byte/waveform-output programs — `test_usb_crc`, `test_ps2`,
+and `test_manchester` — pass RTL but synthesize to wrong logic on the gate-level netlist:
+the CRC loops forever, PS/2 reads all-zero, and Manchester truncates its waveform. We
+bisected the ASIC flow and pinned the cause to its `DELAY 4` ABC strategy, whose
+`ifraig -g -K 6` functional reduction corrupts the programs' `AND Y, STATUS` + `JMP` loop
+construct.
+
+The finding is a genuine three-way coupling, not a trivial bug: the `ifraig`/`&syn2`/
+`&synch2` resynthesis that corrupts the loop is *also* what gives DELAY 4 its timing
+closure, small area, and routability. Every alternative we tried trades one of those away —
+stock `DEFAULT` (no gate sizing) fails setup/hold at 60 MHz, AREA 3 (no functional
+reduction) is too large to place, and safe custom scripts congest the router. So the design
+ships `DELAY 4` (the only strategy that closes the flow) and verifies those three *stretch*
+programs at RTL only, gated by `GATE_LEVEL` skips in the harness. The core protocols
+(UART/SPI/I2C/USB NRZI/LIN/1-Wire/XSM) all pass gate level.
+
+The defect is documented rather than hidden, and it is itself a verification result: the
+gate-level rung of the simulation ladder caught a bug that RTL, lint, and FPGA synthesis
+all missed.
 
 ## 4. AI-tool usage
 
@@ -215,9 +229,9 @@ heavily. This entry's position:
 | Criterion | Claim | Evidence |
 |---|---|---|
 | **Flexibility** | A general-purpose protocol engine, not a hardwired UART/SPI/I2C block: a 21-opcode PIO-style ISA + host load path means a new protocol is a new firmware program, not a new chip | §1, §5, `firmware/` |
-| **Protocols demonstrated** | UART 8N1, SPI modes 0–3, I2C **controller** (START/ACK/STOP) and **target** (address match + ACK) — the three wired protocols **concurrently** on 3 SMs — plus firmware **USB CRC-16**, **USB NRZI + bit-stuffing**, **PS/2 host**, **Manchester (IEEE 802.3) TX**, **LIN master header** (break + sync + PID), and **1-Wire master** (reset + SKIP ROM + write) | §3 |
+| **Protocols demonstrated** | UART 8N1, SPI modes 0–3, I2C **controller** (START/ACK/STOP) and **target** (address match + ACK) — the three wired protocols **concurrently** on 3 SMs — plus firmware **USB CRC-16**, **USB NRZI + bit-stuffing**, **PS/2 host**, **Manchester (IEEE 802.3) TX**, **LIN master header** (break + sync + PID), and **1-Wire master** (reset + SKIP ROM + write); CRC-16 / PS/2 / Manchester verified at RTL (§3) | §3 |
 | **Unique architecture** | A **composition architecture**: hard per-pin ownership (concurrent multi-protocol operation is safe by construction), a cross-SM bus (XSM) + IRQ flags for SM coordination, and a byte-serial host interface — demonstrated running UART + SPI + I2C simultaneously on 3 SMs, with the XSM/IRQ path exercised by a two-SM demo (`test_xsm`) | §2 |
-| **Verification methodology** | "Executable over prose": deterministic oracles (not LLM judges), conformance checkers, a golden reference, and mutation testing that proves the harness has teeth; gate-level sim then caught a real synthesis-tool bug (the DELAY-4 ABC pass), which was root-caused and fixed | §3 |
+| **Verification methodology** | "Executable over prose": deterministic oracles (not LLM judges), conformance checkers, a golden reference, and mutation testing that proves the harness has teeth; gate-level sim then caught a real synthesis-tool bug (the DELAY-4 ABC pass), which was root-caused and documented | §3 |
 | **AI-tool usage** | Described honestly in §4 — models generate candidates; hand-authored oracles gate them | §4 |
 
 The main scope constraint is the 32-instruction memory per SM: larger protocols are
