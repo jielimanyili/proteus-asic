@@ -36,11 +36,11 @@ the ~60% `PL_TARGET_DENSITY_PCT` the flow targets.
 The looped USB CRC-16, PS/2, and Manchester programs pass on RTL but synthesize to
 incorrect logic on the gate-level netlist (CRC loops forever; PS/2 reads all-zero;
 Manchester truncates its waveform). Root cause: the LibreFlow ASIC flow's `DELAY 4` ABC
-strategy runs `ifraig -g -K 6` (functional reduction) + `&syn2`/`&synch2`/`topo`/`stime`/
+strategy runs `&if -g -K 6` (functional reduction) + `&syn2`/`&synch2`/`topo`/`stime`/
 `upsize`/`dnsize`, which corrupts the `AND Y, STATUS` + `JMP` loop construct in these
 byte/waveform-output loop shapes.
 
-This is a three-way coupling, not a trivial bug: the `ifraig`/`&syn2`/`&synch2` resynthesis
+This is a three-way coupling, not a trivial bug: the `&if`/`&syn2`/`&synch2` resynthesis
 that corrupts the loop is *also* what gives DELAY 4 its timing closure, small area, and
 routability. Every alternative trades one of those away — `DEFAULT` (no sizing) fails
 setup/hold at 60 MHz, AREA 3 (no functional reduction) is too large to place, and safe

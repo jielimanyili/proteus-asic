@@ -175,11 +175,13 @@ sign-off guidance warns about ("gate-level simulation to catch design (and occas
 tool) errors"). Three looped byte/waveform-output programs — `test_usb_crc`, `test_ps2`,
 and `test_manchester` — pass RTL but synthesize to wrong logic on the gate-level netlist:
 the CRC loops forever, PS/2 reads all-zero, and Manchester truncates its waveform. We
-bisected the ASIC flow and pinned the cause to its `DELAY 4` ABC strategy, whose
-`ifraig -g -K 6` functional reduction corrupts the programs' `AND Y, STATUS` + `JMP` loop
-construct.
+bisected the ASIC flow and pinned the cause to its `DELAY 4` ABC strategy — the ORFS
+[`abc_speed.script`](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts/blob/master/flow/scripts/abc_speed.script) — whose `&if -g -K 6` pass corrupts the programs'
+`AND Y, STATUS` + `JMP` loop construct. `&if` invokes ABC's functional reduction — the
+["FRAIG" package](https://people.eecs.berkeley.edu/~alanmi/abc/abc.htm), which merges
+"functionally equivalent AIG nodes".
 
-The finding is a genuine three-way coupling, not a trivial bug: the `ifraig`/`&syn2`/
+The finding is a genuine three-way coupling, not a trivial bug: the `&if`/`&syn2`/
 `&synch2` resynthesis that corrupts the loop is *also* what gives DELAY 4 its timing
 closure, small area, and routability. Every alternative we tried trades one of those away —
 stock `DEFAULT` (no gate sizing) fails setup/hold at 60 MHz, AREA 3 (no functional
@@ -249,7 +251,7 @@ Things we'd tell a team doing this again:
   lesson, and it's exactly the failure class the challenge's sign-off guidance calls out.
 
 - **Synthesis strategy is a three-way coupling, not a menu.** Timing, area, and routability
-  are not independent knobs — the `ifraig`/`&syn2`/`&synch2` resynthesis that corrupts the
+  are not independent knobs — the `&if`/`&syn2`/`&synch2` resynthesis that corrupts the
   loop is the same pass that gives DELAY 4 its closure. We tried `DEFAULT`, `AREA 3`, and
   two custom scripts before concluding that "correct + fast + small" doesn't exist in this
   corner of the space.

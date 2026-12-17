@@ -1,6 +1,6 @@
 {
   "//": "!!!!! DO NOT CHANGE ANYTHING BELOW THIS POINT !!!!!",
-  "_synth_strategy_note": "DELAY 4 (the flow default) is the only synthesis strategy that both meets 60 MHz timing and routes cleanly; its ifraig/-g/-K 6 resynthesis corrupts the looped byte/waveform-output firmware (CRC-16, PS/2, Manchester) at gate level, so those three stretch programs are verified at RTL only (see test.py GATE_LEVEL skips + WRITEUP §3).",
+  "_synth_strategy_note": "DELAY 4 (the flow default) is the only synthesis strategy that both meets 60 MHz timing and routes cleanly; its &if/-g/-K 6 resynthesis corrupts the looped byte/waveform-output firmware (CRC-16, PS/2, Manchester) at gate level, so those three stretch programs are verified at RTL only (see test.py GATE_LEVEL skips + WRITEUP §3).",
   "SYNTH_STRATEGY": "DELAY 4",
   "PL_TARGET_DENSITY_PCT": 60,
   "CLOCK_PERIOD": 16.667,
