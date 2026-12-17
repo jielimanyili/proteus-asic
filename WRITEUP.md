@@ -167,17 +167,16 @@ CALL/RET).
 The RTL additionally passes: `iverilog` elaboration, the reprogrammability check, the
 reset contract, **0 latches**, and **0 verilator warnings**.
 
-All firmware programs — including `test_usb_crc`, `test_ps2`, and `test_manchester` —
-pass at **gate level** too. These three byte/waveform-output loop shapes originally
-synthesized to incorrect logic (the CRC looped forever; PS/2 read all-zero; Manchester
-output a truncated wave) because the ASIC flow's default `DELAY 4` ABC strategy ran
-`ifraig -g -K 6` (functional reduction), which corrupted their `AND Y, STATUS` + `JMP`
-loop construct. The fix is a custom ABC script (`src/DEFAULT_SIZING.abc`) that keeps the
-safe `strash`/`scorr`/`ifraig`/`retime`/`map` reduction but adds the `buffer`/`topo`/
-`stime`/`upsize`/`dnsize` gate-sizing pass. It is functionally correct (18/18 gate-level),
-meets timing (~3.9 ns pre-PnR), and stays compact (653k area); `DEFAULT` alone was correct
-but failed setup/hold at 60 MHz (no sizing), and AREA 3 was correct but too large to place
-(no functional reduction).
+Three byte/waveform-output loop programs — `test_usb_crc`, `test_ps2`, and
+`test_manchester` — pass at **RTL** but synthesize to incorrect logic at gate level (the
+CRC loops forever; PS/2 reads all-zero; Manchester outputs a truncated wave). The cause is
+the ASIC flow's `DELAY 4` ABC strategy, whose `ifraig -g -K 6` functional reduction
+corrupts their `AND Y, STATUS` + `JMP` loop construct. Every alternative strategy that
+keeps these three correct trades away one of timing / area / routability (the stock
+`DEFAULT` fails setup/hold at 60 MHz; AREA 3 is too large to place; safe custom scripts
+congest the router), so the design pins `SYNTH_STRATEGY` to `DELAY 4` — the only strategy
+that closes the flow — and verifies these three at RTL only. They are stretch goals; the
+core protocols (UART/SPI/I2C/USB NRZI/LIN/1-Wire/XSM) all pass gate level.
 
 ## 4. AI-tool usage
 

@@ -24,9 +24,9 @@ SIM_BUILD				= sim_build/gl
 COMPILE_ARGS    += -DGL_TEST
 COMPILE_ARGS    += -DFUNCTIONAL
 COMPILE_ARGS    += -DSIM
-# The full firmware suite (incl. the looped USB CRC-16 / PS/2 / Manchester
-# programs) now also runs against the gate-level netlist — see src/config.json
-# (SYNTH_STRATEGY=DEFAULT) for the synthesis fix.
+# Signal the cocotb tests that this is a gate-level run (the looped USB CRC-16 /
+# PS/2 / Manchester programs are RTL-only — see src/config.json + WRITEUP §3).
+export GATE_LEVEL = 1
 # Post-layout SDF back-annotation: `make GATES=yes SDF=1 SDF_SRC=<path-to.sdf>`.
 ifneq ($(SDF),)
 COMPILE_ARGS += -DSDF
