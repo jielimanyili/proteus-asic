@@ -179,7 +179,8 @@ bisected the ASIC flow and pinned the cause to its `DELAY 4` ABC strategy — th
 [`abc_speed.script`](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts/blob/master/flow/scripts/abc_speed.script) — whose `&if -g -K 6` pass corrupts the programs'
 `AND Y, STATUS` + `JMP` loop construct. `&if` invokes ABC's functional reduction — the
 ["FRAIG" package](https://people.eecs.berkeley.edu/~alanmi/abc/abc.htm), which merges
-"functionally equivalent AIG nodes".
+"functionally equivalent AIG nodes". The finding is also reported upstream at
+[`berkeley-abc/abc#650`](https://github.com/berkeley-abc/abc/issues/650).
 
 The finding is a genuine three-way coupling, not a trivial bug: the `&if`/`&syn2`/
 `&synch2` resynthesis that corrupts the loop is *also* what gives DELAY 4 its timing
