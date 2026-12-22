@@ -172,24 +172,55 @@ reset contract, **0 latches**, and **0 verilator warnings**.
 
 Gate-level simulation caught a real *tool* defect — exactly the class the challenge's
 sign-off guidance warns about ("gate-level simulation to catch design (and occasionally
-tool) errors"). Three looped byte/waveform-output programs — `test_usb_crc`, `test_ps2`,
-and `test_manchester` — pass RTL but synthesize to wrong logic on the gate-level netlist:
-the CRC loops forever, PS/2 reads all-zero, and Manchester truncates its waveform. We
+tool) errors"). Four looped byte/waveform-output programs — `test_usb_crc`, `test_ps2`,
+`test_manchester`, and `test_echo` (the two-SM full-duplex UART echo's RX `JMP 6` pin-
+sampling loop) — pass RTL but synthesize to wrong logic on the gate-level netlist:
+the CRC loops forever, PS/2 reads all-zero, Manchester truncates its waveform, and the
+echo never asserts its start bit. The echo broadens the corruption family: its loop is a
+`SHR X,1`/`OR X,STATUS` + `JMP 6` shape, not the `AND Y, STATUS` + `JMP` of the other three,
+so the corruption hits a wider class of pin-sampling loops than the original report
+suggested. We
 bisected the ASIC flow and pinned the cause to its `DELAY 4` ABC strategy — the ORFS
-[`abc_speed.script`](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts/blob/master/flow/scripts/abc_speed.script) — whose `&if -g -K 6` pass corrupts the programs'
-`AND Y, STATUS` + `JMP` loop construct. `&if` invokes ABC's functional reduction — the
-["FRAIG" package](https://people.eecs.berkeley.edu/~alanmi/abc/abc.htm), which merges
-"functionally equivalent AIG nodes". The finding is also reported upstream at
-[`berkeley-abc/abc#650`](https://github.com/berkeley-abc/abc/issues/650).
+[`abc_speed.script`](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts/blob/master/flow/scripts/abc_speed.script). Running the gate-level `test_echo` on the two synthesized
+netlists reproduces it cleanly: the full DELAY-4 netlist **fails** ("no start bit" — the RX
+never fires IRQ) while a DCH-free baseline (`&get; &st; &nf; &put` only) **passes**, so the
+corruption is squarely in the `&dch`/`&syn2`/`&if -g -K 6`/`&synch2` passes. It is a **real
+0/1 combinational soundness bug**: ABC's `cec` on the correct netlist pair reports the two
+**NOT equivalent** (0.01 s, a next-state counterexample), and a fully `x`-free behavioral DFF
+(`initial q=0`, `always @(posedge clk or posedge r) q <= r ? 0 : d`) leaves the DELAY-4 failure
+unchanged — so it is neither power-up-`x` nor the `notifier`/`$setuphold` `x`. (An earlier
+`cec` "equivalent" was a false equivalent: `cec -n`'s positional flop matching is skewed by the
+two netlists' differing flop order — the `&synch2` re-numbering gives the flop instance names
+zero overlap.) Dumping the 5,805 named RTL nets (`\dut.*`, common to both netlists) and diffing
+them cycle-by-cycle under `test_echo` localizes it to exactly one diverging net:
+`\dut.status[0][0]` (SM0's status/flag bit 0) is `x` in the DELAY-4 netlist vs `0` in the
+baseline — its reset path (the `rst_sync` mux driving `.D` `_04281_`) never forces 0, so the
+indeterminate `status` stalls SM0's `JMP`-conditional RX loop and the IRQ never fires. Full
+report: `docs/UPSTREAM-ISSUE.md`.
+(Reading
+ABC's source, `&if -g -K 6` is the **`if` command — the FPGA LUT mapper** (`abcMapLut.c`) —
+with `-g` = "delay optimization by SOP balancing" (`fDelayOpt`) and `-K 6` = a 6-LUT, *not*
+the `fraig` functional-reduction package as originally reported. The classic `fraig` command
+does carry a documented known bug — "takes an UNSAT miter and returns a SAT one" — but that
+is a separate soundness issue.) The finding is reported upstream at
+[`berkeley-abc/abc#650`](https://github.com/berkeley-abc/abc/issues/650); since `&syn2`/`&synch2`
+are Yosys-abc-specific, the eventual patch targets **YosysHQ/abc**, not berkeley-abc.
 
 The finding is a genuine three-way coupling, not a trivial bug: the `&if`/`&syn2`/
 `&synch2` resynthesis that corrupts the loop is *also* what gives DELAY 4 its timing
 closure, small area, and routability. Every alternative we tried trades one of those away —
 stock `DEFAULT` (no gate sizing) fails setup/hold at 60 MHz, AREA 3 (no functional
 reduction) is too large to place, and safe custom scripts congest the router. So the design
-ships `DELAY 4` (the only strategy that closes the flow) and verifies those three *stretch*
+ships `DELAY 4` (the only strategy that closes the flow) and verifies those four *stretch*
 programs at RTL only, gated by `GATE_LEVEL` skips in the harness. The core protocols
 (UART/SPI/I2C/USB NRZI/LIN/1-Wire/XSM) all pass gate level.
+
+> **Note (netlist/config mismatch).** The shipped netlist
+> `runs/wokwi/final/nl/tt_um_proteus.nl.v` is in fact the *DCH-free* netlist (45,964 cells) —
+> it passes `test_echo` at gate level — while `src/config.json` still sets
+> `SYNTH_STRATEGY: "DELAY 4"` (no `SYNTH_ABC_STRATEGY_SCRIPT`). A re-run of the flow with the
+> current config would regenerate the corrupted DELAY-4 netlist, so the config and the shipped
+> netlist are out of sync and should be reconciled.
 
 The defect is documented rather than hidden, and it is itself a verification result: the
 gate-level rung of the simulation ladder caught a bug that RTL, lint, and FPGA synthesis
