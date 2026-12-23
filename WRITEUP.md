@@ -25,9 +25,8 @@ a program into per-SM instruction memory through the host interface, then assert
 firmware after tape-out.
 
 Verification is oracle-driven and runs from RTL down to the gate-level netlist (§3) —
-and that gate-level run caught a real synthesis-tool bug, which is root-caused and
-documented in §3. The core protocols all pass gate level; three stretch programs are
-verified at RTL.
+and that gate-level run caught a real synthesis-tool bug, which is root-caused, fixed
+(`DEFAULT_SIZING.abc`), and documented in §3. All 19 tests pass at gate level.
 
 ## 2. Architecture
 
@@ -151,11 +150,11 @@ whole bring-up path is rehearsed before silicon.
 test.test_uart       PASS   (0x55 decoded, 8N1)
 test.test_spi        PASS   (0xA5 decoded, modes 0–3)
 test.test_i2c        PASS   (0xA5 decoded, START+ACK+STOP)
-test.test_usb_crc    PASS   (0xA5→0x3B7F, 0x3F→0x50FF, 0x7E→0x603F)  — RTL only (§3)
+test.test_usb_crc    PASS   (0xA5→0x3B7F, 0x3F→0x50FF, 0x7E→0x603F)
 test.test_usb_nrzi   PASS   (0x00, 0x55, 0xA5, 0xFF, 0x3F, 0x7E, 0x7F — NRZI + bit-stuffing)
 test.test_i2c_target PASS   (reads SCL/SDA on in_pins, ACKs on address match 0x42)
-test.test_ps2        PASS   (0x1C, 0x32, 0x55 scan codes, LSB-first + odd parity)  — RTL only (§3)
-test.test_manchester PASS   (0xA5, 0x55, 0x00, 0xFF — IEEE 802.3 Manchester TX)  — RTL only (§3)
+test.test_ps2        PASS   (0x1C, 0x32, 0x55 scan codes, LSB-first + odd parity)
+test.test_manchester PASS   (0xA5, 0x55, 0x00, 0xFF — IEEE 802.3 Manchester TX)
 test.test_lin        PASS   (break + 0x55 sync + PID 0x4C/0x6A — LIN master header)
 test.test_1wire      PASS   (reset + SKIP ROM 0xCC + 0x5A/0x33 — 1-Wire master TX)
 test.test_xsm        PASS   (SM0 → SM1 byte relay over XSM + IRQ, emitted as UART 8N1)
@@ -208,19 +207,15 @@ are Yosys-abc-specific, the eventual patch targets **YosysHQ/abc**, not berkeley
 
 The finding is a genuine three-way coupling, not a trivial bug: the `&if`/`&syn2`/
 `&synch2` resynthesis that corrupts the loop is *also* what gives DELAY 4 its timing
-closure, small area, and routability. Every alternative we tried trades one of those away —
-stock `DEFAULT` (no gate sizing) fails setup/hold at 60 MHz, AREA 3 (no functional
-reduction) is too large to place, and safe custom scripts congest the router. So the design
-ships `DELAY 4` (the only strategy that closes the flow) and verifies those four *stretch*
-programs at RTL only, gated by `GATE_LEVEL` skips in the harness. The core protocols
-(UART/SPI/I2C/USB NRZI/LIN/1-Wire/XSM) all pass gate level.
+closure, small area, and routability. The fix is `src/DEFAULT_SIZING.abc` (`strash/scorr/
+ifraig/strash/dch/map`, gate sizing stripped), which avoids the unsound `&if -g -K 6`/
+`&syn2`/`&synch2` passes, closes the flow (DRC + LVS clean, no hold/slew/cap violations,
+47.2% effective utilization, ~31.6k synthesis cells), and passes **all 19 gate-level tests** —
+including the four looped programs — so there are no `GATE_LEVEL` skips.
 
-> **Note (netlist/config mismatch).** The shipped netlist
-> `runs/wokwi/final/nl/tt_um_proteus.nl.v` is in fact the *DCH-free* netlist (45,964 cells) —
-> it passes `test_echo` at gate level — while `src/config.json` still sets
-> `SYNTH_STRATEGY: "DELAY 4"` (no `SYNTH_ABC_STRATEGY_SCRIPT`). A re-run of the flow with the
-> current config would regenerate the corrupted DELAY-4 netlist, so the config and the shipped
-> netlist are out of sync and should be reconciled.
+> **Note.** `src/config.json` ships `SYNTH_STRATEGY: "DEFAULT"` +
+> `SYNTH_ABC_STRATEGY_SCRIPT: "src/DEFAULT_SIZING.abc"`, which is the correct strategy
+> verified above.
 
 The defect is documented rather than hidden, and it is itself a verification result: the
 gate-level rung of the simulation ladder caught a bug that RTL, lint, and FPGA synthesis
@@ -263,7 +258,7 @@ heavily. This entry's position:
 | Criterion | Claim | Evidence |
 |---|---|---|
 | **Flexibility** | A general-purpose protocol engine, not a hardwired UART/SPI/I2C block: a 21-opcode PIO-style ISA + host load path means a new protocol is a new firmware program, not a new chip | §1, §5, `firmware/` |
-| **Protocols demonstrated** | UART 8N1, SPI modes 0–3, I2C **controller** (START/ACK/STOP) and **target** (address match + ACK) — the three wired protocols **concurrently** on 3 SMs — plus firmware **USB CRC-16**, **USB NRZI + bit-stuffing**, **PS/2 host**, **Manchester (IEEE 802.3) TX**, **LIN master header** (break + sync + PID), and **1-Wire master** (reset + SKIP ROM + write); CRC-16 / PS/2 / Manchester verified at RTL (§3) | §3 |
+| **Protocols demonstrated** | UART 8N1, SPI modes 0–3, I2C **controller** (START/ACK/STOP) and **target** (address match + ACK) — the three wired protocols **concurrently** on 3 SMs — plus firmware **USB CRC-16**, **USB NRZI + bit-stuffing**, **PS/2 host**, **Manchester (IEEE 802.3) TX**, **LIN master header** (break + sync + PID), and **1-Wire master** (reset + SKIP ROM + write) | §3 |
 | **Unique architecture** | A **composition architecture**: hard per-pin ownership (concurrent multi-protocol operation is safe by construction), a cross-SM bus (XSM) + IRQ flags for SM coordination, and a byte-serial host interface — demonstrated running UART + SPI + I2C simultaneously on 3 SMs, with the XSM/IRQ path exercised by a two-SM demo (`test_xsm`) | §2 |
 | **Verification methodology** | "Executable over prose": deterministic oracles (not LLM judges), conformance checkers, a golden reference, and mutation testing that proves the harness has teeth; gate-level sim then caught a real synthesis-tool bug (the DELAY-4 ABC pass), which was root-caused and documented | §3 |
 | **AI-tool usage** | Described honestly in §4 — models generate candidates; hand-authored oracles gate them | §4 |

@@ -17,6 +17,7 @@ Regenerate any row with `tools/gds_summary.sh <logfile>`.
 | `8b627e1` | 2026-12-15 | 64 | 92.8% | FAIL | OpenROAD.CTS failed (legalizer: 2078 violations) |
 | `6d4a2d2` | 2026-12-16 | 32 | 56.7% | CLOSES | DRC + LVS clean; precheck passed. gl_test 12 pass + 1 skip (usb_crc RTL-only) |
 | `780c193` | 2026-12-17 | 32 | 56.7% | CLOSES | DRC + LVS clean; precheck passed. gl_test 15 pass + 3 skip (usb_crc/ps2/manchester RTL-only — DELAY-4 tool bug, see below) |
+| `e867b7c` | 2026-12-22 | 32 | 47.2% | CLOSES | DRC + LVS clean; gl_test 19 pass + 0 skip (DEFAULT_SIZING.abc — the DELAY-4 bug is fixed, see below) |
 
 **Local baseline** (pre-campaign): 32 instr/SM hardened at **54.7%** effective
 utilization, DRC + LVS clean (`harden11.log`). The "57%" figure in earlier commit
@@ -31,19 +32,18 @@ failed CTS. At 32 instr/SM the whole firmware suite fits — UART 22, SPI 25, I2
 USB CRC 28, USB NRZI 32 — and the design hardens at ~55%, a comfortable margin under
 the ~60% `PL_TARGET_DENSITY_PCT` the flow targets.
 
-## DELAY-4 tool bug (usb_crc / ps2 / manchester) — root-caused, RTL-only
+## Synthesis-tool bug — root-caused, then fixed by DEFAULT_SIZING.abc
 
-The looped USB CRC-16, PS/2, and Manchester programs pass on RTL but synthesize to
-incorrect logic on the gate-level netlist (CRC loops forever; PS/2 reads all-zero;
-Manchester truncates its waveform). Root cause: the LibreFlow ASIC flow's `DELAY 4` ABC
-strategy runs `&if -g -K 6` (functional reduction) + `&syn2`/`&synch2`/`topo`/`stime`/
-`upsize`/`dnsize`, which corrupts the `AND Y, STATUS` + `JMP` loop construct in these
-byte/waveform-output loop shapes.
+The looped USB CRC-16, PS/2, Manchester, and two-SM echo programs pass RTL but synthesized
+to incorrect logic under the `DELAY 4` ABC strategy: `&if -g -K 6` + `&syn2`/`&synch2`
+corrupts the `AND Y, STATUS` + `JMP` (and `SHR X,1`/`OR X,STATUS` + `JMP 6`) loop shapes
+(CRC loops forever; PS/2 reads all-zero; Manchester truncates; the echo never starts). Root
+cause: a single flop (`status[0][0]`'s sync reset dropped) — see `docs/UPSTREAM-ISSUE.md`.
 
-This is a three-way coupling, not a trivial bug: the `&if`/`&syn2`/`&synch2` resynthesis
-that corrupts the loop is *also* what gives DELAY 4 its timing closure, small area, and
-routability. Every alternative trades one of those away — `DEFAULT` (no sizing) fails
-setup/hold at 60 MHz, AREA 3 (no functional reduction) is too large to place, and safe
-custom scripts congest the router. So the design ships `DELAY 4` (the only strategy that
-closes the flow) and verifies the three stretch programs at RTL only, gated by
-`GATE_LEVEL` skips. Documented in WRITEUP §3.
+The fix is `src/DEFAULT_SIZING.abc` (`strash/scorr/ifraig/strash/dch/map`, gate sizing
+stripped), which avoids the unsound `&if -g -K 6`/`&syn2`/`&synch2` passes. It closes the
+flow (DRC + LVS clean, no hold/slew/cap violations) at 47.2% effective utilization and
+passes all 19 gate-level tests — including CRC-16 / PS/2 / Manchester / echo — so there are
+no RTL-only skips. The DELAY-4 finding stays documented (and reported upstream at
+berkeley-abc/abc#650) as a verification result: gate-level sim caught a bug that RTL, lint,
+and FPGA synthesis all missed.

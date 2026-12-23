@@ -3,6 +3,7 @@ test/sim_build/
 test/results.xml
 test/*.fst
 test/*.vcd
+test/gate_level_netlist.v
 test/__pycache__/
 firmware/__pycache__/
 __pycache__/

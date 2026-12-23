@@ -14,9 +14,9 @@ from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, RisingEdge
 
 # Gate-level netlist simulation (the Makefile sets GATE_LEVEL=1 in GATES=yes mode).
-# The looped USB CRC-16, PS/2, and Manchester programs synthesize to incorrect
-# logic at gate level (the DELAY-4 ABC strategy's ifraig/-g/-K 6 pass), so they
-# are verified at RTL only. See WRITEUP §3 + RESULTS.md.
+# All tests run at gate level: the looped USB CRC-16 / PS/2 / Manchester / two-SM echo
+# programs required the DEFAULT_SIZING.abc strategy (the DELAY-4 ABC pass was 2-valued-
+# unsound). See WRITEUP §3.
 GATE_LEVEL = os.environ.get("GATE_LEVEL", "") == "1"
 
 # --- firmware encoders (ARCHITECTURE.md §9.2) ---
@@ -243,7 +243,7 @@ def _usb_crc_check(trace, byte):
     return got == crc16(byte), got
 
 
-@cocotb.test(skip=GATE_LEVEL)
+@cocotb.test()
 async def test_usb_crc(dut):
     await _setup(dut)
     for byte in (0xA5, 0x3F, 0x7E):
@@ -626,7 +626,7 @@ def _bitrev8(b):
     return int(f"{b & 0xFF:08b}"[::-1], 2)
 
 
-@cocotb.test(skip=GATE_LEVEL)
+@cocotb.test()
 async def test_ps2(dut):
     await _setup(dut)
 
@@ -718,7 +718,7 @@ def _manchester_ref(bits):
     return wave
 
 
-@cocotb.test(skip=GATE_LEVEL)
+@cocotb.test()
 async def test_manchester(dut):
     await _setup(dut)
     for byte in (0xA5, 0x55, 0x00, 0xFF):
@@ -992,4 +992,100 @@ async def test_xsm(dut):
         got = _uart_check(await _capture(dut))
         assert got == byte, f"XSM byte {got:#04x} != {byte:#04x}"
         dut._log.info(f"XSM 0x{got:02X} OK")
+
+
+# --- two-SM full-duplex UART echo (ADR-0016): SM0 RX timing, SM1 TX waveform ---
+def xsm_echo_rx(bit_delay=8):
+    """SM0 (receiver): sample in_pins[1] at bit-time, accumulate 8 bits (LSB-first),
+    then broadcast the byte over XSM + raise IRQ 0. Uses the i2c_target/ps2 JMP-6 pin-
+    sampling trick (setbit handler at PC 1 == pin 1)."""
+    X, Y, STATUS, ISR = 1, 2, 4, 5
+    def _set(d, i): return (0x08 << 26) | ((d & 7) << 19) | (i & 0xFF)
+    def _nop(d=0): return (0x10 << 26) | ((d & 0x1F) << 8)
+    def _mov(d, s): return (0x06 << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _or(d, s): return (0x0D << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _shl(d, n): return (0x0E << 26) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _shr(d, n): return (0x0E << 26) | (1 << 22) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x1F)
+    def _wait(pol, idx): return (0x01 << 26) | ((pol & 1) << 8) | (idx & 0xFF)
+    def _irq(op, idx): return (0x07 << 26) | ((op & 3) << 19) | ((idx & 3) << 10)
+    def _xsm_send(src): return (0x13 << 26) | ((src & 7) << 16)
+
+    p, L = [], {}
+    def emit(*ws):
+        for w in ws:
+            p.append(w)
+    def label(n):
+        L[n] = len(p)
+    def patch(n, w):
+        p[L[n]] = w
+
+    # PC 0: skip the setbit handler (which lives at PC 1 == pin 1)
+    emit(_jmp(0, 0))                       # patched -> main
+    # PC 1..2: setbit handler (reached via JMP 6,1 = "in_pins[1] high")
+    emit(_shr(X, 1), _or(X, STATUS))
+    label("pthandler"); emit(_jmp(0, 0))   # patched -> next
+
+    label("main")
+    emit(_set(STATUS, 0x80), _shr(STATUS, 8))  # STATUS = 0x0080 (set the MSB)
+    emit(_set(ISR, 0x80), _shr(ISR, 8))    # ISR = 0x0080 (8-bit counter)
+    emit(_wait(1, 1))                      # wait in_pins[1] high (idle)
+    emit(_wait(0, 1))                      # wait in_pins[1] low (start)
+    emit(_nop(31), _nop(18))               # ~1.5 bit-times (sample mid data-bit-0)
+
+    label("loop")
+    emit(_nop(bit_delay))                  # advance ~1 bit-time
+    emit(_jmp(6, 1))                       # sample in_pins[1] -> setbit handler
+    emit(_shr(X, 1))                       # bit 0 (fall-through)
+    emit(_nop(0), _nop(0))                 # pad (match the 3-instruction setbit handler)
+    label("next")
+    emit(_shr(ISR, 1), _mov(Y, ISR))
+    label("ploop"); emit(_jmp(4, 0))       # patched -> loop
+
+    emit(_xsm_send(X))                     # broadcast the received byte
+    emit(_irq(0, 0))                       # raise IRQ 0 (wake SM1)
+    label("halt"); emit(_jmp(0, 0))        # halt
+
+    patch("pthandler", _jmp(0, L["next"]))
+    patch("ploop", _jmp(4, L["loop"]))
+    patch("halt", _jmp(0, L["halt"]))
+    p[0] = _jmp(0, L["main"])
+    return p
+
+
+async def _drive_uart(dut, byte, bit_time=48):
+    """Drive ui_in[1] with a UART 8N1 frame (idle 1, start 0, 8 data LSB-first, stop 1)
+    while capturing uo_out. Returns the trace (so the echo's start bit is not missed)."""
+    trace = []
+    def rd():
+        v = 0
+        for b in range(8):
+            v |= (1 if str(dut.uo_out.value[b]) == "1" else 0) << b
+        return v
+    dut.ui_in.value = 0xFF                      # idle (high)
+    for _ in range(bit_time):
+        await RisingEdge(dut.clk); trace.append(rd())
+    dut.ui_in.value = 0xFF & ~(1 << 1)          # start bit (low on bit 1)
+    for _ in range(bit_time):
+        await RisingEdge(dut.clk); trace.append(rd())
+    for b in range(8):                          # 8 data bits, LSB-first
+        bit = (byte >> b) & 1
+        dut.ui_in.value = 0xFF & ~((1 - bit) << 1)
+        for _ in range(bit_time):
+            await RisingEdge(dut.clk); trace.append(rd())
+    dut.ui_in.value = 0xFF                      # stop bit (high)
+    for _ in range(bit_time * 12):              # long enough to capture the echoed frame
+        await RisingEdge(dut.clk); trace.append(rd())
+    return trace
+
+
+@cocotb.test()
+async def test_echo(dut):
+    await _setup(dut)
+    for byte in (0x55, 0x33):  # LSB=1 bytes, so the UART start-bit run == one bit period
+        await _reset(dut)
+        await _load2(dut, xsm_echo_rx(), xsm_emitter())
+        got = _uart_check(await _drive_uart(dut, byte))
+        assert got == byte, f"echo byte {got:#04x} != {byte:#04x}"
+        dut._log.info(f"echo 0x{got:02X} OK")
 
