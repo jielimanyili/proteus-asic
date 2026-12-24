@@ -46,6 +46,7 @@ The chip ships with example programs that emit real protocol waveforms:
 - **I2C** — **controller** (START/ACK/STOP) and **target** (reads SCL/SDA, ACKs on an address match)
 - **USB CRC-16** — the USB CRC polynomial computed in firmware (`usb_crc`)
 - **USB NRZI + bit-stuffing** — line coding with a forced transition after 6 consecutive 1s (`usb_nrzi`)
+- **DHT11-style single-wire RX** — bits decoded by *high-pulse width* (0 = 26 µs, 1 = 70 µs), a protocol the chip was never designed for (`test/test.py::test_dht11`)
 
 UART, SPI, and I2C run **concurrently** on the three SMs. Programs are assembled from
 `firmware/*.asm` by `firmware/assembler.py`, or generated programmatically by

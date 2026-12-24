@@ -1079,6 +1079,136 @@ async def _drive_uart(dut, byte, bit_time=48):
     return trace
 
 
+# --- DHT11-style single-wire pulse-width RX (the "not designed for it" demo) ---
+def dht11_rx(bits: int = 16, start: int = 0x5BB6):
+    """DHT11-style receiver: decode bits distinguished by HIGH-pulse width.
+
+    A DHT11/DHT22 sensor talks on one open-drain wire: the host pulls it low for
+    ~18 ms (start), then releases; the sensor ACKs, then sends 40 bits where a 0
+    is a 26 us high pulse and a 1 is a 70 us high pulse. This program implements
+    the same *receive* skill — measure the high-pulse duration, not the level — on
+    a 16-bit frame (the full 40-bit + checksum would not fit the 32-instruction
+    imem; the pulse-width decode is the point). `start` is the 16-bit count for the
+    start pulse (~18 ms at 60 MHz = 0x5BB6; tests pass a smaller value for speed).
+
+    Pins: out_pins[1] (SM drives the start), in_pins[1] (SM reads the response).
+    Registers: X = accumulator, Y = 0x8000 shifted bit counter, ISR = duration
+    counter, STATUS = 0x0001 (the increment constant).
+    """
+    PINS, X, Y, STATUS, ISR = 0, 1, 2, 4, 5
+    def _set(d, i): return (0x08 << 26) | ((d & 7) << 19) | (i & 0xFF)
+    def _or(d, s):  return (0x0D << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _shl(d, n): return (0x0E << 26) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _shr(d, n): return (0x0E << 26) | (1 << 22) | ((d & 7) << 19) | ((n & 0x1F) << 8)
+    def _add(d, s): return (0x09 << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _mov(d, s): return (0x06 << 26) | ((d & 7) << 19) | ((s & 7) << 16)
+    def _nop(d=0):  return (0x10 << 26) | ((d & 0x1F) << 8)
+    def _jmp(c, t): return (0x00 << 26) | ((c & 0xF) << 8) | (t & 0x1F)
+    def _wait(pol, idx): return (0x01 << 26) | ((pol & 1) << 8) | (idx & 0xFF)
+
+    p, L = [], {}
+    def emit(*ws): p.extend(ws)
+    def label(n): L[n] = len(p)
+    def patch(n, w): p[L[n]] = w
+
+    # PC 0 -> main; PC 1..2 = the poll count handler (reached via JMP 6,1 = pin 1 high)
+    emit(_jmp(0, 0))
+    emit(_add(ISR, STATUS))             # PC 1: ISR += 1
+    emit(_jmp(0, 0))                    # PC 2 -> poll
+
+    label("main")
+    emit(_set(PINS, 0x00))              # start: wire (out_pins[1]) low
+    emit(_set(X, (start >> 8) & 0xFF))  # X = start high byte
+    emit(_set(ISR, start & 0xFF))       # ISR = start low byte
+    emit(_shr(ISR, 8))                  # ISR = low byte
+    emit(_or(X, ISR))                   # X = start count
+    label("w18"); emit(_nop(31))
+    emit(_shr(X, 1))
+    label("w18j"); emit(_jmp(2, 0))     # -> w18 while X != 0
+    emit(_set(PINS, 0x02))              # release: wire high
+    emit(_set(X, 0x00))                 # X = 0 (accumulator)
+    emit(_set(Y, 0x80))                 # Y = 0x8000 (16-bit counter)
+    emit(_set(STATUS, 0x01))            # STATUS = 0x0100
+    emit(_shr(STATUS, 8))               # STATUS = 0x0001
+    emit(_wait(0, 1))                   # ACK low
+    emit(_wait(1, 1))                   # ACK high
+
+    label("bit")
+    emit(_wait(0, 1))                   # bit-start low (50 us)
+    emit(_wait(1, 1))                   # high begins
+    emit(_set(ISR, 0x00))               # duration counter = 0
+    label("poll"); emit(_jmp(6, 1))     # pin 1 high -> PC 1 (count)
+    label("polld"); emit(_jmp(0, 0))    # pin low -> done
+    label("done")
+    emit(_shr(ISR, 8))                  # classify: 0/1 (26 us -> 0, 70 us -> 1)
+    emit(_shl(X, 1))
+    emit(_or(X, ISR))
+    emit(_shr(Y, 1))
+    label("bitj"); emit(_jmp(4, 0))     # -> bit while Y != 0
+
+    label("out")
+    emit(_mov(PINS, X))                 # out_pins[7:0] = X[15:8]
+    label("halt"); emit(_jmp(0, 0))
+
+    p[0] = _jmp(0, L["main"])
+    p[2] = _jmp(0, L["poll"])
+    patch("w18j", _jmp(2, L["w18"]))
+    patch("polld", _jmp(0, L["done"]))
+    patch("bitj", _jmp(4, L["bit"]))
+    patch("halt", _jmp(0, L["halt"]))
+    return p
+
+
+def _dht11_ref(data: int, bits: int = 16):
+    """Reference bit sequence (MSB-first) that the sensor model emits."""
+    return [(data >> (bits - 1 - i)) & 1 for i in range(bits)]
+
+
+@cocotb.test()
+async def test_dht11(dut):
+    await _setup(dut)
+    data = 0xB3A5  # humidity + temp pair (arbitrary; the test just echoes it back)
+    bits = _dht11_ref(data)
+    # SM0 owns out_pins[0..7] (drives the start on out_pins[1])
+    for pin in range(8, 16):
+        await host_frame(dut, 0x03, [pin, 0x01])
+    prog = dht11_rx(start=0x0010)  # short start pulse for test speed (~12 us)
+    for pc, instr in enumerate(prog):
+        await host_frame(dut, 0x01, _load_word(0, pc, instr))
+    await host_frame(dut, 0x06, [0x01])  # GO
+
+    async def sensor():
+        # wait for the start pulse to end (uo_out[1] low -> high)
+        for _ in range(200000):
+            if str(dut.uo_out.value[1]) == "1":
+                break
+            await RisingEdge(dut.clk)
+        dut._log.info("sensor: start detected")
+        await ClockCycles(dut.clk, 2400)       # 40 us release gap
+        dut.ui_in.value = 0xFF & ~(1 << 1)     # ACK low
+        await ClockCycles(dut.clk, 4800)       # 80 us
+        dut.ui_in.value = 0xFF                  # ACK high
+        await ClockCycles(dut.clk, 4800)       # 80 us
+        dut._log.info("sensor: ACK done, sending bits")
+        for i, b in enumerate(bits):
+            dut.ui_in.value = 0xFF & ~(1 << 1)  # bit-start low
+            await ClockCycles(dut.clk, 3000)    # 50 us
+            dut.ui_in.value = 0xFF              # high
+            await ClockCycles(dut.clk, 1560 if b == 0 else 4200)  # 26 / 70 us
+        dut.ui_in.value = 0xFF & ~(1 << 1)      # end: drive low so the last poll exits
+        await ClockCycles(dut.clk, 3000)
+        dut._log.info("sensor: all bits sent")
+
+    cocotb.start_soon(sensor())
+    await ClockCycles(dut.clk, 200000)
+    got = 0
+    for b in range(8):
+        got |= (1 if str(dut.uo_out.value[b]) == "1" else 0) << b
+    want = (data >> 8) & 0xFF  # the high byte (the first 8 bits)
+    assert got == want, f"DHT11 high byte {got:#04x} != {want:#04x}"
+    dut._log.info(f"DHT11 0x{got:02X} OK")
+
+
 @cocotb.test()
 async def test_echo(dut):
     await _setup(dut)

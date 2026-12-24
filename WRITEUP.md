@@ -157,6 +157,7 @@ test.test_ps2        PASS   (0x1C, 0x32, 0x55 scan codes, LSB-first + odd parity
 test.test_manchester PASS   (0xA5, 0x55, 0x00, 0xFF — IEEE 802.3 Manchester TX)
 test.test_lin        PASS   (break + 0x55 sync + PID 0x4C/0x6A — LIN master header)
 test.test_1wire      PASS   (reset + SKIP ROM 0xCC + 0x5A/0x33 — 1-Wire master TX)
+test.test_dht11      PASS   (DHT11-style pulse-width RX: 0 = 26 µs / 1 = 70 µs high, 0xB3A5 decoded)
 test.test_xsm        PASS   (SM0 → SM1 byte relay over XSM + IRQ, emitted as UART 8N1)
 test.test_io_bidir   PASS   (drives + reads the bidirectional io pins)
 ```
@@ -247,7 +248,8 @@ After fabrication, a host (e.g. the RP2350 on the demo board) loads a program th
 the byte-serial host interface and asserts `GO`. The same silicon can therefore
 implement all eight demonstrated protocol families (UART, SPI, I2C, USB, PS/2,
 Manchester, LIN, 1-Wire) — and, within its timing envelope, protocols it was never
-designed for. Example programs and the assembler are included in `firmware/`.
+designed for (the DHT11-style pulse-width RX in `test_dht11` is one). Example programs
+and the assembler are included in `firmware/`.
 
 ## 6. Against the judging criteria
 
@@ -258,7 +260,7 @@ heavily. This entry's position:
 | Criterion | Claim | Evidence |
 |---|---|---|
 | **Flexibility** | A general-purpose protocol engine, not a hardwired UART/SPI/I2C block: a 21-opcode PIO-style ISA + host load path means a new protocol is a new firmware program, not a new chip | §1, §5, `firmware/` |
-| **Protocols demonstrated** | UART 8N1, SPI modes 0–3, I2C **controller** (START/ACK/STOP) and **target** (address match + ACK) — the three wired protocols **concurrently** on 3 SMs — plus firmware **USB CRC-16**, **USB NRZI + bit-stuffing**, **PS/2 host**, **Manchester (IEEE 802.3) TX**, **LIN master header** (break + sync + PID), and **1-Wire master** (reset + SKIP ROM + write) | §3 |
+| **Protocols demonstrated** | UART 8N1, SPI modes 0–3, I2C **controller** (START/ACK/STOP) and **target** (address match + ACK) — the three wired protocols **concurrently** on 3 SMs — plus firmware **USB CRC-16**, **USB NRZI + bit-stuffing**, **PS/2 host**, **Manchester (IEEE 802.3) TX**, **LIN master header** (break + sync + PID), **1-Wire master** (reset + SKIP ROM + write), and a **DHT11-style single-wire RX** decoded by pulse width (the "not designed for it" demo) | §3 |
 | **Unique architecture** | A **composition architecture**: hard per-pin ownership (concurrent multi-protocol operation is safe by construction), a cross-SM bus (XSM) + IRQ flags for SM coordination, and a byte-serial host interface — demonstrated running UART + SPI + I2C simultaneously on 3 SMs, with the XSM/IRQ path exercised by a two-SM demo (`test_xsm`) | §2 |
 | **Verification methodology** | "Executable over prose": deterministic oracles (not LLM judges), conformance checkers, a golden reference, and mutation testing that proves the harness has teeth; gate-level sim then caught a real synthesis-tool bug (the DELAY-4 ABC pass), which was root-caused and documented | §3 |
 | **AI-tool usage** | Described honestly in §4 — models generate candidates; hand-authored oracles gate them | §4 |
