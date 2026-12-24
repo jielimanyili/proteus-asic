@@ -4,5 +4,10 @@ ifraig
 strash
 dch
 map
+buffer -c
+topo
+stime -c
+upsize -c
+dnsize -c
 stime -p
 print_stats -m
