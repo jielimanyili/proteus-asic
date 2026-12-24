@@ -6,6 +6,6 @@ dch
 map
 topo
 stime -c
-buffer -c
+buffer -c -G 1000
 stime -p
 print_stats -m
