@@ -5,7 +5,8 @@
 Proteus is a **general-purpose protocol emulator ASIC**: a chip programmable *after
 fabrication* to read pins, write pins, count cycles, and hit timing precisely enough to
 implement real protocols — eight families: UART, SPI, I2C, USB, PS/2, Manchester,
-LIN, 1-Wire — in firmware rather than fixed logic.
+LIN, 1-Wire — plus a DHT11-style single-wire pulse-width decode, in firmware rather
+than fixed logic.
 
 Core facts:
 
@@ -26,7 +27,7 @@ firmware after tape-out.
 
 Verification is oracle-driven and runs from RTL down to the gate-level netlist (§3) —
 and that gate-level run caught a real synthesis-tool bug, which is root-caused, fixed
-(`DEFAULT_SIZING.abc`), and documented in §3. All 19 tests pass at gate level.
+(`DEFAULT_SIZING.abc`), and documented in §3. All 20 tests pass at gate level.
 
 ## 2. Architecture
 
@@ -65,7 +66,7 @@ a per-pin ownership register (4-bit: 0 = unowned/high-Z, 1–3 = owned by SM0–
 the owning SM may drive a pin. All state is reset by `rst_n` (asynchronous assert,
 synchronous deassert), satisfying "flops do not start at 0".
 
-The final design synthesizes to **56.7% effective utilization** on the 8×4 tile, with
+The final design synthesizes to **47.2% effective utilization** on the 8×4 tile, with
 DRC + LVS clean, precheck passing, and no setup/hold violations at the sign-off corners
 (confirmed by the CI GDS flow — see `RESULTS.md`).
 
@@ -125,7 +126,8 @@ The cocotb harness drives the host interface (a deterministic byte-serial driver
 loads a firmware program, asserts `GO`, captures the pin trace, and checks it against
 the conformance checker. Firmware programs (`firmware/*.asm`, assembled by
 `firmware/assembler.py`) emit eight protocol families — UART, SPI, I2C, USB, PS/2,
-Manchester, LIN, and 1-Wire — plus a cross-SM XSM/IRQ demo (§2.4).
+Manchester, LIN, and 1-Wire — plus a DHT11-style pulse-width decode and a cross-SM
+XSM/IRQ demo (§2.4).
 
 ### Simulation ladder
 
@@ -267,8 +269,9 @@ heavily. This entry's position:
 
 The main scope constraint is the 32-instruction memory per SM: larger protocols are
 written as loops (the USB CRC-16, NRZI, LIN, and 1-Wire programs all are), and it keeps
-effective utilization at 56.7% (a comfortable margin under ~60%). Within that budget the
-silicon demonstrates eight protocol families, backing the flexibility claim with working
+effective utilization at 47.2% (a comfortable margin under ~60%). Within that budget the
+silicon demonstrates eight protocol families plus a DHT11-style pulse-width decode, backing
+the flexibility claim with working
 firmware rather than the "fewer protocols but strong architecture" fallback.
 
 ## 7. What we learned

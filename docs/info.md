@@ -4,7 +4,7 @@ Proteus is a firmware-reprogrammable protocol emulator: a chip programmable afte
 fabrication to read/write pins, count cycles, and hit timing precisely enough to
 implement real protocols (UART, SPI, I2C) in firmware.
 
-- **8 PIO-style state machines** (SM0–SM7), each with X/Y/ISR/OSR/STATUS registers,
+- **3 PIO-style state machines** (SM0–SM2), each with X/Y/ISR/OSR/STATUS registers,
   a delay counter, and an 8-deep stack.
 - **32-bit instruction set** (21 opcodes), fixed-length, 6-bit opcode at [31:26].
 - **Byte-serial host interface**: load a program into per-SM instruction memory via
@@ -14,8 +14,10 @@ implement real protocols (UART, SPI, I2C) in firmware.
 
 The demo board (RP2350) loads a firmware program through the host interface, sets
 `GO`, and the chip emits the protocol waveform on `uo_out`. Example firmware for
-UART/SPI/I2C is in `firmware/`; the assembler is `firmware/assembler.py`. The
-cocotb test in `test/` loads a UART/SPI/I2C program and checks the decoded byte.
+UART/SPI/I2C (and the USB/PS/2/Manchester/LIN/1-Wire/DHT11-style programs generated
+in `test/test.py`) is in `firmware/`; the assembler is `firmware/assembler.py`. The
+cocotb suite in `test/` (20 tests: 14 protocol + 6 ISA) loads each program and checks
+the decoded waveform/byte against a reference.
 
 ## External hardware
 

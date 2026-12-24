@@ -61,6 +61,12 @@ next-state function of `status[0][0]` (its reset condition). The minimal fix is 
 pairwise against a DCH-free baseline). Happy to provide the two netlists + the
 `test_echo` harness as a regression test.
 
+> **Status (design workaround):** this project ships `src/DEFAULT_SIZING.abc`
+> (`strash/scorr/ifraig/strash/dch/map`, gate sizing stripped) which avoids the unsound
+> passes and passes all 20 gate-level tests — the tool bug itself is still open upstream.
+> See `docs/ISSUE-COMMENT.md` for the resolution + a refined mechanism (the `a22oi`
+> next-state folding, not the reset, is the precise cause).
+
 ## Netlists / artifacts
 
 - DELAY-4: `runs/wokwi/11-yosys-synthesis/tt_um_proteus.nl.v` (42,694 cells)

@@ -104,9 +104,9 @@ the *semantics*. Correctness is gated by deterministic oracles — never an LLM 
    rejects known-bad mutants.
 
 The final RTL passes `iverilog` elaboration, the reprogrammability check, the reset
-contract, **0 latches**, and **0 verilator warnings**. The cocotb suite (13 tests) is
-green. The baseline closed at **~57% utilization** (DRC + LVS clean); the larger
-instruction memory is re-measured by the CI `gds` job on every push.
+contract, **0 latches**, and **0 verilator warnings**. The cocotb suite (**20 tests**:
+14 protocol + 6 ISA) is green at both RTL and gate level. The design closes at
+**47.2% effective utilization** (DRC + LVS clean, `DEFAULT_SIZING.abc` — see WRITEUP §3).
 
 ## Reprogrammability
 

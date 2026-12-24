@@ -38,3 +38,17 @@ forced to 0 through reset in the DELAY-4 netlist.
 
 Full upstream report: `docs/UPSTREAM-ISSUE.md`. Reproducible repro: `tools/check_equiv.sh`
 (runs `cec -n` on the DELAY-4 vs clean netlists → "NOT EQUIVALENT").
+
+## Resolution
+
+Shipped by **`src/DEFAULT_SIZING.abc`** (`strash/scorr/ifraig/strash/dch/map`, gate sizing
+stripped) with `SYNTH_STRATEGY: "DEFAULT"` — it avoids the unsound `&if -g -K 6`/`&syn2`/
+`&synch2` passes, closes (DRC + LVS clean, 47.2% utilization), and passes all 20 gate-level
+tests, so the design no longer ships DELAY 4.
+
+A later, deeper trace refined the mechanism: the reset *is* present in the DELAY-4 netlist
+(`_04281_ = nor2(_19907_, _21417_)` where `_19907_ = !rst_sync[1]`); what the DCH passes
+actually break is `_04281_`'s *other* cone — the `a22oi` `_21417_` folds the write-enable/
+hold so that the transient `z` on the `out_pins[0]` readback (`pin_sync2[8]`) leaks as `x`
+into `status[0][0]`'s next-state. Either way the diagnosis "a broken `status[0][0]` next-state
+cone" holds; the reset-drop wording below is the initial (slightly imprecise) localization.
