@@ -14,3 +14,5 @@ harden*.log
 recheck.log
 runs/
 tt/
+src/user_config.json
+src/config_merged.json
