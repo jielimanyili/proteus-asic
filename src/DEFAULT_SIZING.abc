@@ -4,5 +4,8 @@ ifraig
 strash
 dch
 map
+topo
+stime -c
+buffer -c -G 600
 stime -p
 print_stats -m
