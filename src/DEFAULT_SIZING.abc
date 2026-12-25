@@ -7,5 +7,6 @@ map
 topo
 stime -c
 buffer -c -G 600
+upsize -c
 stime -p
 print_stats -m
