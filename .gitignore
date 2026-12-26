@@ -1,3 +1,6 @@
+# Python virtualenv (local-only, rebuilt from requirements)
+.venv*/
+
 # cocotb / simulator build artifacts
 test/sim_build/
 test/results.xml
