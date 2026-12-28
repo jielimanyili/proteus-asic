@@ -124,4 +124,4 @@ designed for.
 
 ## License
 
-[Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) (per the SPDX headers in the sources).
+[Apache-2.0](LICENSE) — the full text is in `LICENSE`.
