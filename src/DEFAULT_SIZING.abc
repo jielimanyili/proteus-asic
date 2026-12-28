@@ -3,9 +3,6 @@ scorr
 ifraig
 strash
 dch
-map
-topo
-stime -c
-buffer -c -G 600
+map -B 0.1
 stime -p
 print_stats -m

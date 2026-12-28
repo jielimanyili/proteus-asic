@@ -34,7 +34,7 @@ signal — **provided the local toolchain matches the CI's**.
 
    | Component | CI (`tt-gds-action@ttihp27a`) | Local (before) | Action |
    |---|---|---|---|
-   | librelane | `3.1.0` | `3.1.0rc1` | `pip install librelane==3.1.0` |
+   | librelane | `3.1.1` | `3.1.0rc1` | `pip install librelane==3.1.1` |
    | Python | `3.11` (`setup-python@v7`) | `3.13` | recreate the venv on 3.11 |
 
    Everything else already matches: `tt-support-tools` at `main` HEAD (`18d8371`),
@@ -60,3 +60,7 @@ signal — **provided the local toolchain matches the CI's**.
   the `yowasp-*` WASM tools make this negligible, but it is not literally zero.
 - **CI remains the final sign-off**: we still push after a local pass and treat the CI
   `gds` result as authoritative.
+- **Disable macOS sleep during local builds**: when the host sleeps, Docker Desktop
+  pauses the container and the build freezes — wall-clock keeps counting but no compute
+  progresses (the 14 h run above was mostly idle). Run the harden under `caffeinate -i`
+  (or otherwise keep the machine awake) so the ~4 h estimate reflects real work.

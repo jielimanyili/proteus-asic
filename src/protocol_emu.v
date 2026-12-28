@@ -27,17 +27,6 @@ module protocol_emu (
     localparam [2:0] S_WAIT      = 3'd6;
 
     // ------------------------------------------------------------
-    // Reset synchronizer
-    // ------------------------------------------------------------
-    reg [1:0] rst_sync;
-    wire      rst_sync_n = rst_sync[1];
-
-    always @(posedge clk or negedge rst_n) begin
-        if (!rst_n)
-            rst_sync <= 2'b00;
-        else
-            rst_sync <= {rst_sync[0], 1'b1};
-    end
 
     // ------------------------------------------------------------
     // Pin synchronizers (2-FF)
@@ -45,8 +34,8 @@ module protocol_emu (
     reg [23:0] pin_sync1;
     reg [23:0] pin_sync2;
 
-    always @(posedge clk) begin
-        if (!rst_sync_n) begin
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
             pin_sync1 <= 24'b0;
             pin_sync2 <= 24'b0;
         end else begin
@@ -98,8 +87,8 @@ module protocol_emu (
     reg [15:0] imem_mem_1 [0:63];
     reg [15:0] imem_mem_2 [0:63];
 
-    always @(posedge clk) begin
-        if (!rst_sync_n) begin
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
             imem_dout[0] <= 16'd0;
             imem_dout[1] <= 16'd0;
             imem_dout[2] <= 16'd0;
@@ -368,8 +357,8 @@ module protocol_emu (
     // ------------------------------------------------------------
     // Host interface (byte-serial, loadable from pins)
     // ------------------------------------------------------------
-    always @(posedge clk) begin
-        if (!rst_sync_n) begin
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
             go <= 8'h00;
             for (jb = 0; jb < 3; jb = jb + 1)
                 div_cfg[jb] <= 16'd0;
@@ -487,8 +476,8 @@ module protocol_emu (
     // ------------------------------------------------------------
     // SRAM control (single driver): host write (priority) > SM fetch read
     // ------------------------------------------------------------
-    always @(posedge clk) begin
-        if (!rst_sync_n) begin
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
             for (jd = 0; jd < 3; jd = jd + 1) begin
                 imem_addr[jd] <= 6'd0;
                 imem_din[jd]  <= 16'd0;
@@ -516,8 +505,8 @@ module protocol_emu (
     // ------------------------------------------------------------
     // Core: 8 state machines, FIFOs, cross-SM bus, pins
     // ------------------------------------------------------------
-    always @(posedge clk) begin
-        if (!rst_sync_n) begin
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
             for (jc = 0; jc < 3; jc = jc + 1) begin
                 pcs[jc]       <= 5'd0;
                 X[jc]         <= 16'd0;

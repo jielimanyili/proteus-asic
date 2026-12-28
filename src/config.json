@@ -1,6 +1,6 @@
 {
   "//": "!!!!! DO NOT CHANGE ANYTHING BELOW THIS POINT !!!!!",
-  "_synth_strategy_note": "Uses src/DEFAULT_SIZING.abc (strash/scorr/ifraig/dch/map, sizing stripped) \u2014 correct and ~3.9 ns; routing being unblocked (PL_TARGET_DENSITY_PCT 50). DELAY 4 fallback routes cleanly but its &syn2/&if -g -K 6 resynthesis is 2-valued-unsound (drops SM0 status[0][0]'s sync reset, .D _04281_ never forces 0), failing the looped firmware (CRC-16/PS2/Manchester/two-SM echo RX) at gate level.",
+  "_synth_strategy_note": "Uses src/DEFAULT_SIZING.abc (strash/scorr/ifraig/strash/dch/map -B 0.1) plus an asynchronous reset on rst_n (the old synchronous-reset mux was the slow-corner setup bottleneck); slow-corner Fmax 66.76 MHz, DRC/LVS clean. DELAY 4 fallback routes cleanly but its &syn2/&if -g -K 6 resynthesis is 2-valued-unsound (drops SM0 status[0][0]'s sync reset, .D _04281_ never forces 0), failing the looped firmware (CRC-16/PS2/Manchester/two-SM echo RX) at gate level.",
   "SYNTH_STRATEGY": "DEFAULT",
   "PL_TARGET_DENSITY_PCT": 50,
   "CLOCK_PERIOD": 16.667,

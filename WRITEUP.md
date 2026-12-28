@@ -63,8 +63,8 @@ Each SM is a 4-state sequencer (`FETCH → EXEC → DELAY → WAIT`), fetching f
 32×32-bit instruction memory (flop array, two 16-bit words per instruction, 5-bit PC). `EXEC` may stall into `DELAY` (a 5-bit post-instruction
 delay, 0–31 cycles) or `WAIT` (blocking pin/IRQ/FIFO conditions). Pins are driven through
 a per-pin ownership register (4-bit: 0 = unowned/high-Z, 1–3 = owned by SM0–2), so only
-the owning SM may drive a pin. All state is reset by `rst_n` (asynchronous assert,
-synchronous deassert), satisfying "flops do not start at 0".
+the owning SM may drive a pin. All state is reset asynchronously by `rst_n` (active-low,
+asserted on `negedge rst_n`), satisfying "flops do not start at 0".
 
 The final design synthesizes to **47.2% effective utilization** on the 8×4 tile, with
 DRC + LVS clean, precheck passing, and no setup/hold violations at the sign-off corners
@@ -211,10 +211,11 @@ are Yosys-abc-specific, the eventual patch targets **YosysHQ/abc**, not berkeley
 The finding is a genuine three-way coupling, not a trivial bug: the `&if`/`&syn2`/
 `&synch2` resynthesis that corrupts the loop is *also* what gives DELAY 4 its timing
 closure, small area, and routability. The fix is `src/DEFAULT_SIZING.abc` (`strash/scorr/
-ifraig/strash/dch/map`, gate sizing stripped), which avoids the unsound `&if -g -K 6`/
-`&syn2`/`&synch2` passes, closes the flow (DRC + LVS clean, no hold/slew/cap violations,
-47.2% effective utilization, ~31.6k synthesis cells), and passes **all 19 gate-level tests** —
-including the four looped programs — so there are no `GATE_LEVEL` skips.
+ifraig/strash/dch/map -B 0.1`, gate sizing stripped) plus an asynchronous reset on `rst_n`
+(the synchronous-reset mux that fed every flop's `D` was the slow-corner setup bottleneck),
+which avoids the unsound `&if -g -K 6`/`&syn2`/`&synch2` passes, closes the flow (DRC + LVS
+clean, no setup/hold/slew/cap violations, **66.76 MHz slow-corner Fmax**), and passes all
+gate-level tests — including the four looped programs — so there are no `GATE_LEVEL` skips.
 
 > **Note.** `src/config.json` ships `SYNTH_STRATEGY: "DEFAULT"` +
 > `SYNTH_ABC_STRATEGY_SCRIPT: "src/DEFAULT_SIZING.abc"`, which is the correct strategy
