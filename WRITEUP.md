@@ -66,7 +66,7 @@ a per-pin ownership register (4-bit: 0 = unowned/high-Z, 1–3 = owned by SM0–
 the owning SM may drive a pin. All state is reset asynchronously by `rst_n` (active-low,
 asserted on `negedge rst_n`), satisfying "flops do not start at 0".
 
-The final design synthesizes to **47.2% effective utilization** on the 8×4 tile, with
+The final design synthesizes to **41.7% effective utilization** on the 8×4 tile, with
 DRC + LVS clean, precheck passing, and no setup/hold violations at the sign-off corners
 (confirmed by the CI GDS flow — see `RESULTS.md`).
 
@@ -270,7 +270,7 @@ heavily. This entry's position:
 
 The main scope constraint is the 32-instruction memory per SM: larger protocols are
 written as loops (the USB CRC-16, NRZI, LIN, and 1-Wire programs all are), and it keeps
-effective utilization at 47.2% (a comfortable margin under ~60%). Within that budget the
+effective utilization at 41.7% (a comfortable margin under ~60%). Within that budget the
 silicon demonstrates eight protocol families plus a DHT11-style pulse-width decode, backing
 the flexibility claim with working
 firmware rather than the "fewer protocols but strong architecture" fallback.
@@ -286,8 +286,15 @@ Things we'd tell a team doing this again:
 - **Synthesis strategy is a three-way coupling, not a menu.** Timing, area, and routability
   are not independent knobs — the `&if`/`&syn2`/`&synch2` resynthesis that corrupts the
   loop is the same pass that gives DELAY 4 its closure. We tried `DEFAULT`, `AREA 3`, and
-  two custom scripts before concluding that "correct + fast + small" doesn't exist in this
-  corner of the space.
+  several custom scripts; the answer that finally met 60 MHz was not synthesis alone but an
+  RTL change (asynchronous reset) plus a gentle `map -B 0.1` delay bias (next bullet).
+
+- **Reset style is a timing decision, not just a style choice.** The first closure gated
+  every flop's `D` with `rst_sync[1]` — a 566-fanout synchronous-reset mux that became the
+  slow-corner setup critical path. Moving the reset to `rst_n`'s async pin removed that
+  whole path, and a gentle `map -B 0.1` delay bias closed the last 0.14 ns of
+  instruction-decode logic — together landing **66.76 MHz** (60 MHz required) with DRC/LVS
+  clean and no setup/hold/slew/cap violations.
 
 - **Two bit-level details shaped every firmware program.** `SET PINS, imm8` drives the
   output pins directly, but a register value reaches the pins only as `r[15:8]` (via

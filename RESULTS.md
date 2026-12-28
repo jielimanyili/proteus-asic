@@ -18,6 +18,7 @@ Regenerate any row with `tools/gds_summary.sh <logfile>`.
 | `6d4a2d2` | 2026-12-16 | 32 | 56.7% | CLOSES | DRC + LVS clean; precheck passed. gl_test 12 pass + 1 skip (usb_crc RTL-only) |
 | `780c193` | 2026-12-17 | 32 | 56.7% | CLOSES | DRC + LVS clean; precheck passed. gl_test 15 pass + 3 skip (usb_crc/ps2/manchester RTL-only — DELAY-4 tool bug, see below) |
 | `e867b7c` | 2026-12-22 | 32 | 47.2% | CLOSES | DRC + LVS clean; gl_test 19 pass + 0 skip (DEFAULT_SIZING.abc — the DELAY-4 bug is fixed, see below) |
+| `64f8a64` | 2026-12-27 | 32 | ~43% | CLOSES | DRC + LVS clean; setup/hold clean at 66.76 MHz (async reset + `map -B 0.1` — see below) |
 
 **Local baseline** (pre-campaign): 32 instr/SM hardened at **54.7%** effective
 utilization, DRC + LVS clean (`harden11.log`). The "57%" figure in earlier commit
@@ -47,3 +48,20 @@ passes all 19 gate-level tests — including CRC-16 / PS/2 / Manchester / echo �
 no RTL-only skips. The DELAY-4 finding stays documented (and reported upstream at
 berkeley-abc/abc#650) as a verification result: gate-level sim caught a bug that RTL, lint,
 and FPGA synthesis all missed.
+
+## Setup closure — async reset + `map -B 0.1`
+
+The sizing-stripped `DEFAULT_SIZING.abc` closed the flow but failed setup at the slow corner
+(59.05 MHz — 0.27 ns short). The critical path was the synchronous reset: `rst_sync[1]`
+(as `rst_sync_n`) gated every flop's `D`, a 566-fanout mux on the data path. Two changes
+closed it:
+
+1. **Asynchronous reset on `rst_n`** (RTL) — moved the reset to the flop's async pin, removing
+   the reset mux from the data path entirely.
+2. **`map -B 0.1`** (ABC delay bias) — sped up the instruction-decode `nor2`/`inv` gates that
+   were the residual critical path.
+
+Result: slow-corner sign-off Fmax **66.76 MHz** (60 MHz required), DRC/LVS clean, no
+setup/hold/slew/cap violations. (`map -B 0.4` over-tightened and caused a max-slew blowup;
+`buffer`/`upsize`/`dnsize` either congested routing or wedged the DRT — the light-touch
+`-B 0.1` was the sweet spot.)
